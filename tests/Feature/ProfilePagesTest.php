@@ -83,6 +83,46 @@ class ProfilePagesTest extends TestCase
         $this->patchJson('/profile/update', ['name' => 'X', 'theme' => 'not-a-theme'])->assertStatus(422)->assertJsonValidationErrors('theme');
     }
 
+    public function test_the_device_is_noted_at_each_sign_in_for_emails(): void
+    {
+        $user = $this->userWithPassword();
+        \Illuminate\Support\Facades\Route::middleware('web')->get('/__signin', fn () => event(new \Illuminate\Auth\Events\Login('web', $user, false)) ? 'ok' : 'ok');
+        $prefs = fn () => \Iquesters\UserManagement\Support\TimePreferences::forUser($user);
+
+        // Signing in on an Indian laptop: noted apart from their own choice (Settings still "Automatic").
+        $this->withUnencryptedCookie('iq_tz', 'Asia/Kolkata')->withUnencryptedCookie('iq_fmt', 'dmy-12')->get('/__signin')->assertOk();
+        $this->assertSame([null, 'Asia/Kolkata', 'dmy', '12'], [$prefs()['timezone'], $prefs()['detected_timezone'], $prefs()['detected_date_format'], $prefs()['detected_clock']]);
+
+        // An email to them (no device to ask): their sign-in device, not the sender's.
+        $email = fn () => \Iquesters\Foundation\Support\LocalTime::as($prefs(), fn () => \Iquesters\Foundation\Support\LocalTime::show(\Illuminate\Support\Carbon::parse('2027-01-03 12:30:00', 'UTC')));
+        $this->assertSame('3 Jan 2027, 6:00 PM', $email());
+
+        // The next sign-in, from a US phone: updated.
+        $this->withUnencryptedCookie('iq_tz', 'America/New_York')->withUnencryptedCookie('iq_fmt', 'mdy-12')->get('/__signin')->assertOk();
+        $this->assertSame('Jan 3, 2027, 7:30 AM', $email());
+    }
+
+    public function test_each_person_chooses_how_dates_and_times_are_shown(): void
+    {
+        $user = $this->userWithPassword();
+        $this->actingAs($user);
+        \Illuminate\Support\Facades\Route::middleware(['web', 'auth'])->get('/__when', fn () => \Iquesters\Foundation\Support\LocalTime::show(\Illuminate\Support\Carbon::parse('2027-01-03 12:30:00', 'UTC')));
+
+        // Not a real choice: refused.
+        $this->patchJson('/profile/update', ['name' => 'A', 'timezone' => 'Mars/Base', 'date_format' => 'xyz', 'clock' => '13'])
+            ->assertStatus(422)->assertJsonValidationErrors(['timezone', 'date_format', 'clock']);
+
+        // Their choice wins over the device's (an Indian phone, 12-hour).
+        $this->patchJson('/profile/update', ['name' => 'A', 'timezone' => 'Europe/London', 'date_format' => 'mdy', 'clock' => '24'])->assertOk();
+        $this->withUnencryptedCookie('iq_tz', 'Asia/Kolkata')->withUnencryptedCookie('iq_fmt', 'dmy-12')
+            ->get('/__when')->assertSee('Jan 3, 2027, 12:30');
+
+        // Back to automatic: the device's again.
+        $this->patchJson('/profile/update', ['name' => 'A', 'timezone' => '', 'date_format' => '', 'clock' => ''])->assertOk();
+        $this->withUnencryptedCookie('iq_tz', 'Asia/Kolkata')->withUnencryptedCookie('iq_fmt', 'dmy-12')
+            ->get('/__when')->assertSee('3 Jan 2027, 6:00 PM');
+    }
+
     public function test_password_update_and_first_password(): void
     {
         $user = $this->userWithPassword();

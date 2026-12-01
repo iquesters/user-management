@@ -81,7 +81,7 @@
                                             {{ implode(", ", Auth::user()?->roles?->pluck('name')->toArray() ?? ['unknown']) }}
                                         </small>
                                         <small>
-                                            <small class="d-block" title="Last Login">{{ Auth::user()->last_login_at ? Auth::user()->last_login_at->timezone('Asia/Kolkata')->format('d M Y H:i:s') : 'Unknown' }}</small>
+                                            <small class="d-block" title="Last Login">{{ Auth::user()->last_login_at ? \Iquesters\Foundation\Support\LocalTime::show(Auth::user()->last_login_at, 'datetime') : 'Unknown' }}</small>
                                         </small>
                                     </small>
                                      {{-- <small class="d-block">

@@ -926,6 +926,26 @@ class UserManagementSeeder extends BaseSeeder
                     'type' => 'select',
                     'optionsFrom' => ['master_data' => 'theme', 'exclude' => ['current_theme'], 'empty' => 'Application default'],
                 ],
+                // How dates and times are shown to this person (display only). Empty: their device's.
+                ['id' => 'section_time', 'type' => 'section', 'label' => 'Date and time', 'description' => 'How dates and times are shown to you. "Automatic" follows this device.'],
+                [
+                    'id' => 'timezone',
+                    'label' => 'Time zone',
+                    'type' => 'select',
+                    'options' => [['value' => '', 'label' => 'Automatic (this device)'], ...array_map(fn ($z) => ['value' => $z, 'label' => str_replace('_', ' ', $z).' (UTC'.(new \DateTime('now', new \DateTimeZone($z)))->format('P').')'], \DateTimeZone::listIdentifiers())],
+                ],
+                [
+                    'id' => 'date_format',
+                    'label' => 'Date format',
+                    'type' => 'select',
+                    'options' => [['value' => '', 'label' => 'Automatic (this device)'], ...array_map(fn ($k, $v) => ['value' => $k, 'label' => $v], array_keys(\Iquesters\Foundation\Support\LocalTime::DATE_FORMATS), \Iquesters\Foundation\Support\LocalTime::DATE_FORMATS)],
+                ],
+                [
+                    'id' => 'clock',
+                    'label' => 'Clock',
+                    'type' => 'select',
+                    'options' => [['value' => '', 'label' => 'Automatic (this device)'], ...array_map(fn ($k, $v) => ['value' => (string) $k, 'label' => $v], array_keys(\Iquesters\Foundation\Support\LocalTime::CLOCKS), \Iquesters\Foundation\Support\LocalTime::CLOCKS)],
+                ],
                 ['id' => 'roles', 'label' => 'Roles', 'type' => 'text', 'display' => 'badge', 'showIn' => ['view']],
                 ['id' => 'member_since', 'label' => 'Member since', 'type' => 'text', 'showIn' => ['view']],
                 ['id' => 'previous_login', 'label' => 'Previous sign-in', 'type' => 'text', 'showIn' => ['view']],
