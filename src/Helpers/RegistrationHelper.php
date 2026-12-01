@@ -40,6 +40,11 @@ class RegistrationHelper extends BaseAuthHelper
     ): Model {
         $resolvedIdentifier = self::normalizeIdentifier($identifierType, $identifierValue);
         $resolvedName = trim((string) $name);
+        // A name the person gave (typed, or from Google) is theirs; one guessed from the email or phone is not
+        // (forms then leave "Name" for them to type: foundation PersonName).
+        if ($resolvedName !== '' && ! str_contains($resolvedName, '@')) {
+            $meta[\Iquesters\UserManagement\Support\NameConfirmation::META] = '1';
+        }
         $resolvedName = $resolvedName !== '' ? $resolvedName : self::default_name_for_identifier($resolvedIdentifier);
 
         static::logInfo('Registering new user using primary identifier.', [

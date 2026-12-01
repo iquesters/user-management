@@ -83,6 +83,25 @@ class ProfilePagesTest extends TestCase
         $this->patchJson('/profile/update', ['name' => 'X', 'theme' => 'not-a-theme'])->assertStatus(422)->assertJsonValidationErrors('theme');
     }
 
+    public function test_a_name_the_person_gave_is_theirs_and_a_guessed_one_is_not(): void
+    {
+        $real = fn ($user) => \Iquesters\Foundation\Support\PersonName::real($user->fresh());
+        \Spatie\Permission\Models\Role::findOrCreate('user', 'web'); // new accounts get the default role
+
+        // Signed up with a code and no name: guessed from the email ("pritam@…" → "Pritam"), not prefilled.
+        $guessed = \Iquesters\UserManagement\Helpers\RegistrationHelper::register_user(null, 'email', 'pritam@iquesters.test');
+        $this->assertSame('Pritam', $guessed->name);
+        $this->assertNull($real($guessed));
+
+        // They save their name in Settings, even the same "Pritam": now it's theirs.
+        $this->actingAs($guessed)->patchJson('/profile/update', ['name' => 'Pritam'])->assertOk();
+        $this->assertSame('Pritam', $real($guessed));
+
+        // A name given at sign-up (typed, or from Google): theirs from the start.
+        $given = \Iquesters\UserManagement\Helpers\RegistrationHelper::register_user('Sourav Das', 'email', 'sourav@iquesters.test');
+        $this->assertSame('Sourav Das', $real($given));
+    }
+
     public function test_the_device_is_noted_at_each_sign_in_for_emails(): void
     {
         $user = $this->userWithPassword();

@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+### Added
+- **Whether a name is the person's own** (user meta `name_confirmed`, `NameConfirmation`): set when a name is given at sign-up (typed, or from Google) and when they save their name in Settings; not when the name is only guessed from their email or phone (`pritam@…` → *Pritam*). Foundation's `PersonName` asks here, so forms (event, membership, donate) prefill *Name* only with a name that is theirs, even one that looks like the guess. Needs foundation 2.4.
+
+## [2.4.0] – 2026-12-01
+
 ### Added (date and time choices)
 - **Settings → Date and time**: each person chooses their **time zone**, **date format** (3 Jan 2027, Jan 3, 2027, 03/01/2027, 01/03/2027, 2027-01-03) and **clock** (12- or 24-hour); each defaults to *Automatic (this device)*. Saved as user metas (`display_timezone`, `display_date_format`, `display_clock`); foundation `LocalTime` uses them first (`TimePreferences`). Run `php artisan user-management:seed` to add the fields to the Settings form.
 - **The device's time zone, date format and clock are noted at every sign-in** (user metas `detected_timezone`, `detected_date_format`, `detected_clock`), apart from the person's own choice, so *Automatic* stays automatic. Used where there is no device to ask: emails to them, a new device's first page.

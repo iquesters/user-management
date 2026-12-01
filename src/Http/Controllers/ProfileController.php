@@ -87,6 +87,8 @@ class ProfileController extends Controller
 
         $user = $request->user();
         $user->update(['name' => $validated['name']]);
+        // Their own name now (no longer a guess from their email): forms prefill it.
+        \Iquesters\UserManagement\Support\NameConfirmation::confirm($user);
         \Iquesters\UserManagement\Support\TimePreferences::save($user, $validated);
 
         // Empty theme = back to the application default.

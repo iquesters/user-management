@@ -49,6 +49,9 @@ class UserManagementServiceProvider extends BaseServiceProvider
         // How dates and times are shown to each person (Settings → Date and time): foundation LocalTime asks here first.
         \Iquesters\UserManagement\Support\TimePreferences::register();
 
+        // Whether an account's name is the person's own (forms prefill it; foundation PersonName asks here).
+        \Iquesters\UserManagement\Support\NameConfirmation::register();
+
         Assets::registerRoutes();
 
         // Layout the auth views extend: user-interface's when installed, else ours.
