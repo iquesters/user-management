@@ -41,7 +41,7 @@ class ProfileController extends Controller
                 'status' => $user->status,
                 'email_status' => $user->email ? ($user->email_verified_at ? 'Verified' : 'Not verified') : '',
                 'roles' => $roles->map(fn ($role) => ucwords(str_replace('-', ' ', $role)))->values()->all(),
-                'member_since' => $user->created_at?->format('d M Y'),
+                'member_since' => (\Iquesters\Foundation\Support\LocalTime::show($user->created_at, 'date') ?: null),
                 'previous_login' => $this->formatLoginTime($user->getMeta('last_login_at')) ?? 'This is your first sign-in',
             ],
         ]);
@@ -67,6 +67,10 @@ class ProfileController extends Controller
             'email' => $user->email,
             'phone' => $user->phone,
             'theme' => $user->getMeta('theme') ?? '',
+            // How dates and times are shown to them (empty: their device's).
+            'timezone' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::TIMEZONE) ?? '',
+            'date_format' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::DATE_FORMAT) ?? '',
+            'clock' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::CLOCK) ?? '',
         ];
     }
 
@@ -76,10 +80,14 @@ class ProfileController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'theme' => ['nullable', 'string', Rule::in($this->themes()->pluck('key'))],
+            'timezone' => ['nullable', 'string', 'timezone:all'],
+            'date_format' => ['nullable', Rule::in(array_keys(\Iquesters\Foundation\Support\LocalTime::DATE_FORMATS))],
+            'clock' => ['nullable', Rule::in(['12', '24'])],
         ]);
 
         $user = $request->user();
         $user->update(['name' => $validated['name']]);
+        \Iquesters\UserManagement\Support\TimePreferences::save($user, $validated);
 
         // Empty theme = back to the application default.
         if (empty($validated['theme'])) {
@@ -229,7 +237,7 @@ class ProfileController extends Controller
         }
 
         try {
-            return Carbon::parse($value)->format('d M Y, h:i A');
+            return (\Iquesters\Foundation\Support\LocalTime::show($value, 'datetime') ?: null);
         } catch (\Throwable) {
             return null;
         }

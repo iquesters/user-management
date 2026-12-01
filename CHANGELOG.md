@@ -5,6 +5,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+### Added (date and time choices)
+- **Settings → Date and time**: each person chooses their **time zone**, **date format** (3 Jan 2027, Jan 3, 2027, 03/01/2027, 01/03/2027, 2027-01-03) and **clock** (12- or 24-hour); each defaults to *Automatic (this device)*. Saved as user metas (`display_timezone`, `display_date_format`, `display_clock`); foundation `LocalTime` uses them first (`TimePreferences`). Run `php artisan user-management:seed` to add the fields to the Settings form.
+- **The device's time zone, date format and clock are noted at every sign-in** (user metas `detected_timezone`, `detected_date_format`, `detected_clock`), apart from the person's own choice, so *Automatic* stays automatic. Used where there is no device to ask: emails to them, a new device's first page.
+
+### Changed
+- **Dates and times shown the way each viewer wants** (their time zone, date format and clock; foundation `LocalTime`): The profile's member since and last sign-in, the header's last login (was fixed to India time). Needs foundation 2.3. Stored times stay UTC; dates on their own (no time of day) are shown in the person's date format.
+
+## [2.3.0] – 2026-11-27
+
 ### Fixed (unified sign-in)
 - **A proper sign-in code email**: the code in the subject (*482913 is your TTV Alumni code*, seen in the phone's notification), the app's logo and name, how long it is valid (`otp_ttl_minutes`). With iquesters/notifications it is the app message *Sign-in code* (wording editable by super-admins in Notifications → Templates; always sent; the code never stored in Sent messages); without it, a built-in email. It was a one-line plain-text email.
 - **The Terms and Privacy agreement is on the first step** of unified sign-in, under the email or phone (a required checkbox with the links). It is recorded when the account is made, or when a returning person signs in with a code (e.g. after a new `terms_version`), so nobody meets the separate accept page afterwards. Re-seed (`user-management:seed`) to add it to the forms.
