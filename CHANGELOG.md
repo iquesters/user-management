@@ -6,6 +6,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 ## [Unreleased]
 
 ### Added
+- **Settings → Mobile: country code and number, editable** (was one read-only *Phone*). Stored as a sign-in by code stores it (`+919800000001`), so the number signs in too; one account per number ("linked to another account"); removing it needs an email to sign in with. Saving it marks it as theirs (user meta `phone_confirmed`, `PhoneConfirmation`); a new number is verified once they sign in with it by code. Foundation's `PersonPhone` asks here, so forms (event, membership, donate) prefill the mobile only when it is verified or saved by the person, never one an admin typed. Needs foundation 2.5. Run `php artisan user-management:seed` to update the Settings form.
+
+### Fixed
+- **Sign-in by code without a name no longer prefills the guessed name.** The code sign-up guessed the name itself (`pritam@…` → *Pritam*) and passed it on as if typed, so 2.5.0 marked it as the person's own and forms (event, membership, donate) prefilled it. Now only a typed name is passed on; the guess stays unconfirmed. For accounts made by code since 2.5.0, run once: `php artisan user-management:unconfirm-guessed-names --dry-run`, then without `--dry-run` (takes the mark off where the name is still exactly the guess; nothing deleted).
+
+## [2.5.0] – 2026-12-01
+
+### Added
 - **Whether a name is the person's own** (user meta `name_confirmed`, `NameConfirmation`): set when a name is given at sign-up (typed, or from Google) and when they save their name in Settings; not when the name is only guessed from their email or phone (`pritam@…` → *Pritam*). Foundation's `PersonName` asks here, so forms (event, membership, donate) prefill *Name* only with a name that is theirs, even one that looks like the guess. Needs foundation 2.4.
 
 ## [2.4.0] – 2026-12-01

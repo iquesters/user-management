@@ -377,10 +377,13 @@ class UnifiedAuthController extends Controller
         }
 
         $meta = $this->registrationFieldService->metaPayload($submittedFields);
-        $resolvedName = trim((string) ($submittedFields['name'] ?? $meta['name'] ?? RegistrationHelper::default_name_for_identifier($state['identifier'])));
+        // Only a name the person typed is passed on. Without one, register_user guesses it from
+        // the email or phone and does NOT mark it as their own (name_confirmed), so forms leave
+        // "Name" for them to type. Guessing it here made the guess look typed.
+        $givenName = trim((string) ($submittedFields['name'] ?? $meta['name'] ?? ''));
 
         $user = RegistrationHelper::register_user(
-            name: $resolvedName,
+            name: $givenName !== '' ? $givenName : null,
             identifierType: $state['identifier_type'],
             identifierValue: $state['identifier'],
             password: null,

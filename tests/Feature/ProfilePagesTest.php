@@ -102,6 +102,37 @@ class ProfilePagesTest extends TestCase
         $this->assertSame('Sourav Das', $real($given));
     }
 
+    public function test_the_mobile_saved_in_settings_is_theirs_and_prefilled(): void
+    {
+        \Spatie\Permission\Models\Role::findOrCreate('user', 'web');
+        $real = fn ($user) => \Iquesters\Foundation\Support\PersonPhone::real($user->fresh());
+        $user = \Iquesters\UserManagement\Helpers\RegistrationHelper::register_user('Pritam Bag', 'email', 'pritam@iquesters.test');
+        $this->assertNull($real($user)); // no number yet
+
+        // Saved in Settings as country code + mobile: stored as a code sign-in stores it, theirs, not yet verified.
+        $this->actingAs($user)->patchJson('/profile/update', ['name' => 'Pritam Bag', 'phone_code' => '+91', 'phone' => '98000 00001'])->assertOk();
+        $this->assertSame('+919800000001', $user->fresh()->phone);
+        $this->assertNull($user->fresh()->phone_verified_at);
+        $this->assertSame(['+91', '98000 00001'], $real($user));
+
+        // Settings shows it as the two fields again.
+        $this->get('/settings')->assertOk();
+
+        // Not a mobile of that country, or another account's number: refused.
+        $this->patchJson('/profile/update', ['name' => 'Pritam Bag', 'phone_code' => '+91', 'phone' => '12345'])->assertStatus(422)->assertJsonValidationErrors('phone');
+        $other = \Iquesters\UserManagement\Helpers\RegistrationHelper::register_user('Sourav Das', 'email', 'sourav@iquesters.test');
+        $other->forceFill(['phone' => '+919800000002'])->save();
+        $this->patchJson('/profile/update', ['name' => 'Pritam Bag', 'phone_code' => '+91', 'phone' => '98000 00002'])->assertStatus(422)->assertJsonValidationErrors('phone');
+
+        // Removed (they still sign in with their email): nothing to prefill.
+        $this->patchJson('/profile/update', ['name' => 'Pritam Bag', 'phone_code' => '+91', 'phone' => ''])->assertOk();
+        $this->assertNull($user->fresh()->phone);
+        $this->assertNull($real($user));
+
+        // A number an admin typed, never saved by the person nor verified: not prefilled.
+        $this->assertNull($real($other));
+    }
+
     public function test_the_device_is_noted_at_each_sign_in_for_emails(): void
     {
         $user = $this->userWithPassword();
