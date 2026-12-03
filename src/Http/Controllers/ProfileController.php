@@ -65,13 +65,49 @@ class ProfileController extends Controller
         return [
             'name' => $user->name,
             'email' => $user->email,
-            'phone' => $user->phone,
+            // The mobile as two fields (stored as one: "+919800000001").
+            'phone_code' => \Iquesters\Foundation\Support\Phone::split($user->phone)[0],
+            'phone' => \Iquesters\Foundation\Support\Phone::split($user->phone)[1],
             'theme' => $user->getMeta('theme') ?? '',
             // How dates and times are shown to them (empty: their device's).
             'timezone' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::TIMEZONE) ?? '',
             'date_format' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::DATE_FORMAT) ?? '',
             'clock' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::CLOCK) ?? '',
         ];
+    }
+
+    /**
+     * The mobile from Settings. Stored as a sign-in by code stores it ("+919800000001"), so the
+     * number signs in too; one account per number. Saved here: theirs (forms prefill it). A new
+     * number is not verified until they sign in with it by code. Removing it needs an email to sign in with.
+     */
+    private function savePhone(Request $request, $user, array $validated): void
+    {
+        $number = trim((string) ($validated['phone'] ?? ''));
+        if ($number === '') {
+            if (trim((string) $user->email) === '') {
+                throw \Illuminate\Validation\ValidationException::withMessages(['phone' => 'Keep a mobile number: it is how you sign in.']);
+            }
+            if ($user->phone !== null) {
+                $user->forceFill(['phone' => null, 'phone_verified_at' => null])->save();
+            }
+            \Iquesters\UserManagement\Support\PhoneConfirmation::forget($user);
+
+            return;
+        }
+
+        $code = $validated['phone_code'] ?? '+91';
+        $phone = app(\Iquesters\UserManagement\Services\IdentifierResolverService::class)
+            ->normalizePhone((string) \Iquesters\Foundation\Support\Phone::format($code, $number));
+        $taken = UserModel::query()->where('phone', $phone)->whereKeyNot($user->getKey())->exists();
+        if ($taken) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['phone' => 'This mobile number is linked to another account.']);
+        }
+        if ($phone !== $user->phone) {
+            // A new number: theirs, but not verified until they sign in with it by code.
+            $user->forceFill(['phone' => $phone, 'phone_verified_at' => null])->save();
+        }
+        \Iquesters\UserManagement\Support\PhoneConfirmation::confirm($user);
     }
 
     /** Update name and theme (schema form "user-profile", or a plain form post). */
@@ -83,9 +119,14 @@ class ProfileController extends Controller
             'timezone' => ['nullable', 'string', 'timezone:all'],
             'date_format' => ['nullable', Rule::in(array_keys(\Iquesters\Foundation\Support\LocalTime::DATE_FORMATS))],
             'clock' => ['nullable', Rule::in(['12', '24'])],
+            'phone_code' => ['nullable', Rule::in(\Iquesters\Foundation\Support\Phone::codes())],
+            'phone' => ['nullable', 'string', 'max:25', new \Iquesters\Foundation\Rules\MobileNumber('phone_code')],
         ]);
 
         $user = $request->user();
+        if ($request->has('phone')) {
+            $this->savePhone($request, $user, $validated);
+        }
         $user->update(['name' => $validated['name']]);
         // Their own name now (no longer a guess from their email): forms prefill it.
         \Iquesters\UserManagement\Support\NameConfirmation::confirm($user);

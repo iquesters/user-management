@@ -51,6 +51,13 @@ class UserManagementServiceProvider extends BaseServiceProvider
 
         // Whether an account's name is the person's own (forms prefill it; foundation PersonName asks here).
         \Iquesters\UserManagement\Support\NameConfirmation::register();
+        // Whether an account's mobile is one they saved in Settings (foundation PersonPhone asks here).
+        \Iquesters\UserManagement\Support\PhoneConfirmation::register();
+
+        // Once after updating to 2.5.1: code sign-ups wrongly marked as having confirmed the guessed name.
+        if ($this->app->runningInConsole()) {
+            $this->commands([\Iquesters\UserManagement\Console\UnconfirmGuessedNames::class]);
+        }
 
         Assets::registerRoutes();
 

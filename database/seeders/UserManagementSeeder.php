@@ -919,7 +919,10 @@ class UserManagementSeeder extends BaseSeeder
                 ],
                 ['id' => 'email', 'label' => 'Email', 'type' => 'email', 'readonly' => true],
                 ['id' => 'email_status', 'label' => 'Email verification', 'type' => 'text', 'display' => 'badge', 'showIn' => ['view']],
-                ['id' => 'phone', 'label' => 'Phone', 'type' => 'tel', 'readonly' => true],
+                // Mobile: the country code and the number, as on every other form. Saving it makes it
+                // theirs (forms prefill it); a new number is verified once they sign in with it by code.
+                ['id' => 'phone_code', 'label' => 'Country code', 'type' => 'select', 'default' => '+91', 'options' => \Iquesters\Foundation\Support\Phone::options()],
+                ['id' => 'phone', 'label' => 'Mobile', 'type' => 'tel', 'maxLength' => 20, 'placeholder' => 'e.g. 98000 00000', 'autocomplete' => 'tel-national', 'helperText' => 'Forms (events, membership, donations) fill it in for you. You can also sign in with it: a code is sent to this number.'],
                 [
                     'id' => 'theme',
                     'label' => 'Theme',

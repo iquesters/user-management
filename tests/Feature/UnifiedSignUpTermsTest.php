@@ -54,6 +54,47 @@ class UnifiedSignUpTermsTest extends TestCase
             ->assertStatus(422)->assertJsonValidationErrors('accept_terms');
     }
 
+    public function test_a_code_sign_up_without_a_name_is_not_prefilled(): void
+    {
+        $real = fn () => \Iquesters\Foundation\Support\PersonName::real(auth()->user()->fresh());
+
+        // No name typed: guessed from the email ("pritam@…" → "Pritam") and not theirs, so forms leave Name empty.
+        $this->verifiedNewAccount('pritam@example.test', true);
+        $this->postJson('/auth/register/complete', ['flow_token' => self::TOKEN, 'fields' => []])->assertOk();
+        $this->assertSame('Pritam', auth()->user()->name);
+        $this->assertFalse(\Iquesters\UserManagement\Support\NameConfirmation::isConfirmed(auth()->user()));
+        $this->assertNull($real());
+    }
+
+    public function test_a_name_typed_at_a_code_sign_up_is_prefilled(): void
+    {
+        $this->verifiedNewAccount('sourav@example.test', true);
+        $this->postJson('/auth/register/complete', ['flow_token' => self::TOKEN, 'fields' => ['name' => 'Sourav Das']])->assertOk();
+        $this->assertTrue(\Iquesters\UserManagement\Support\NameConfirmation::isConfirmed(auth()->user()));
+        $this->assertSame('Sourav Das', \Iquesters\Foundation\Support\PersonName::real(auth()->user()->fresh()));
+    }
+
+    public function test_the_clean_up_takes_the_mark_off_guessed_names_only(): void
+    {
+        \Spatie\Permission\Models\Role::findOrCreate('user', 'web');
+        $register = fn (string $name, string $email) => \Iquesters\UserManagement\Helpers\RegistrationHelper::register_user($name, 'email', $email);
+        // As 2.5.0 left them: the guess passed on as if typed, so marked confirmed.
+        $wrong = $register('Pritam', 'pritam@example.test');
+        // A real name, and a name changed from the guess: left alone.
+        $real = $register('Sourav Das', 'sourav@example.test');
+        $isConfirmed = fn ($user) => \Iquesters\UserManagement\Support\NameConfirmation::isConfirmed($user);
+        $this->assertTrue($isConfirmed($wrong));
+
+        $this->artisan('user-management:unconfirm-guessed-names', ['--dry-run' => true])->assertSuccessful();
+        $this->assertTrue($isConfirmed($wrong));
+
+        $this->artisan('user-management:unconfirm-guessed-names')->assertSuccessful();
+        $this->assertFalse($isConfirmed($wrong));
+        $this->assertNull(\Iquesters\Foundation\Support\PersonName::real($wrong->fresh()));
+        $this->assertTrue($isConfirmed($real));
+        $this->assertSame('Sourav Das', \Iquesters\Foundation\Support\PersonName::real($real->fresh()));
+    }
+
     public function test_the_agreement_given_up_front_is_recorded_when_the_account_is_made(): void
     {
         $this->verifiedNewAccount('new.person@example.test', true);

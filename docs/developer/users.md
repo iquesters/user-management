@@ -33,6 +33,19 @@ Constraints:
 - Hash password using a strong adaptive algorithm
 - Return sanitized user object (exclude password hash)
 
+#### The account's name, and when forms prefill it
+- **Name given** at sign-up (typed in a form, or from Google): saved as is and marked as the person's own (user meta `name_confirmed` = 1).
+- **No name** (sign-in by code with only an email or phone): `RegistrationHelper::default_name_for_identifier()` guesses one (`pritam@…` → *Pritam*, `pritam.bag@…` → *Pritam.bag*, a phone → *User 0001*); it is **not** marked as theirs. Callers pass `null` as the name, never the guess (passing the guess would mark it as typed).
+- **Saved in Settings**: marked as theirs from then on, even when it equals the guess.
+- Forms (event registration, membership, donate) prefill *Name* with foundation `PersonName::real($user)`: the name when it is marked as theirs; otherwise the name unless it is empty, contains `@`, is *New User* / *User 1234*, is only digits, equals the email, or equals the guess from the email or phone (then *Name* starts empty).
+
+#### The account's mobile, and when forms prefill it
+- Stored in `users.phone` as `+919800000001` (how a sign-in by code stores it), so it is also a sign-in identifier; one account per number.
+- **Verified** (`phone_verified_at`): set when they sign in with it by code.
+- **Saved in Settings** (Country code + Mobile): marked as theirs (user meta `phone_confirmed`); a changed number loses `phone_verified_at` until they sign in with it by code. Removing it needs an email to sign in with.
+- **Typed by an admin**: neither; not prefilled.
+- Forms prefill country code and mobile with foundation `PersonPhone::real($user)` (`[code, number]`, or null): only a verified number or one they saved.
+
 ### 4.2 Login
 - Verify identity by email + password
 - Reject invalid credentials with safe generic errors
