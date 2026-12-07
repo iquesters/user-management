@@ -107,6 +107,8 @@ class ProfilePagesTest extends TestCase
         \Spatie\Permission\Models\Role::findOrCreate('user', 'web');
         $real = fn ($user) => \Iquesters\Foundation\Support\PersonPhone::real($user->fresh());
         $user = \Iquesters\UserManagement\Helpers\RegistrationHelper::register_user('Pritam Bag', 'email', 'pritam@iquesters.test');
+        // Agreed to the Terms, as at sign-up (otherwise every page goes to /accept-terms first).
+        \Iquesters\UserManagement\Support\Terms::record($user);
         $this->assertNull($real($user)); // no number yet
 
         // Saved in Settings as country code + mobile: stored as a code sign-in stores it, theirs, not yet verified.

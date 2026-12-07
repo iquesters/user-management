@@ -9,11 +9,12 @@
         {{ __('Please read and agree to the Terms and conditions and the Privacy policy. We ask again only when they change.') }}
     </p>
 
+    {{-- Form 1 (accept-terms): the Terms tick box + "Agree and continue". --}}
     @include('userinterface::components.form', ['id' => $formId])
 
-    <form method="POST" action="{{ route('logout') }}" class="mt-3 text-center">
-        @csrf
-        <button type="submit" class="btn btn-link btn-sm text-muted">{{ __('Sign out') }}</button>
-    </form>
+    {{-- Form 2 (logout-form): only a "Sign out" button, no fields. Signing out needs no agreement. --}}
+    <div class="mt-3">
+        @include('userinterface::components.form', ['id' => 'logout-form'])
+    </div>
 </div>
 @endsection

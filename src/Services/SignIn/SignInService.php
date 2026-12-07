@@ -1,0 +1,230 @@
+<?php
+
+namespace Iquesters\UserManagement\Services\SignIn;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Validator;
+use Iquesters\Foundation\Enums\Module;
+use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\Foundation\Support\UserModel;
+use Iquesters\UserManagement\Helpers\RegistrationHelper;
+use Iquesters\UserManagement\Services\IdentifierResolverService;
+use Iquesters\UserManagement\Services\OtpService;
+use Iquesters\UserManagement\Services\RegistrationFieldService;
+use Iquesters\UserManagement\Support\GoogleAccounts;
+use Iquesters\UserManagement\Support\Terms;
+
+/**
+ * Sign-in and sign-up, for the website and the apps alike: the ONE place that decides
+ * who gets in. Email or mobile with a code, Google, and the app-review sign-in.
+ *
+ * Callers only add how the person stays signed in:
+ *   - apps: Api\AppAuthController → a Sanctum token per device
+ *   - the website: Auth\UnifiedAuthController (deprecated routes) → a session
+ * Put every sign-in rule here, never in a controller, so the website and the apps
+ * cannot drift apart.
+ *
+ * "resolved" below is IdentifierResolverService::resolve()'s answer: identifier_type,
+ * normalized_identifier, masked_identifier, delivery_channel and user (or null).
+ */
+class SignInService
+{
+    public function __construct(
+        private IdentifierResolverService $identifiers,
+        private OtpService $otp,
+        private RegistrationFieldService $registrationFields,
+    ) {}
+
+    /** What was typed: an email or a mobile number, normalised, and its account (if any). */
+    public function resolve(string $identifier, ?string $countryDialCode = null): array
+    {
+        return $this->identifiers->resolve($identifier, $countryDialCode);
+    }
+
+    /** A real email address or mobile number (not just any text). */
+    public function isValidIdentifier(array $resolved): bool
+    {
+        $identifier = (string) ($resolved['normalized_identifier'] ?? '');
+
+        return ($resolved['identifier_type'] ?? null) === 'email'
+            ? filter_var($identifier, FILTER_VALIDATE_EMAIL) !== false
+            : (bool) preg_match('/^\+?\d{8,15}$/', $identifier);
+    }
+
+    /**
+     * Send a code: a sign-in code for an account, a sign-up code otherwise.
+     *
+     * @return array{success: bool, message: string, cooldown_seconds?: int}
+     */
+    public function sendCode(string $type, string $identifier, string $channel, bool $existing, ?string $ip, ?string $userAgent, bool $resend = false): array
+    {
+        if ($existing) {
+            return $resend
+                ? $this->otp->resendLoginOtp($type, $identifier, $channel, $ip, $userAgent)
+                : $this->otp->sendLoginOtp($type, $identifier, $channel, $ip, $userAgent);
+        }
+
+        return $this->otp->sendRegistrationOtp($type, $identifier, $channel, $ip, $userAgent);
+    }
+
+    /** An account's sign-in code. Records the Terms agreement given on the first step. */
+    public function signInWithCode(string $type, string $identifier, string $channel, string $code, ?string $ip, bool $acceptedTerms): SignInOutcome
+    {
+        $checked = $this->otp->verifyLoginOtp($type, $identifier, $channel, $code, $ip);
+        if (! $checked['success'] || empty($checked['user'])) {
+            return SignInOutcome::refused($checked['message'] ?? 'That code is not right.', 'code');
+        }
+        $this->recordTermsIfAgreed($checked['user'], $acceptedTerms);
+
+        return SignInOutcome::signedIn($checked['user']);
+    }
+
+    /**
+     * A new account's sign-up code, checked but no account made yet (the website asks
+     * its extra fields after this; apps send them with the code and use signUpWithCode).
+     */
+    public function checkSignUpCode(string $type, string $identifier, string $channel, string $code, ?string $ip): ?SignInOutcome
+    {
+        $checked = $this->otp->verifyOtpChallenge($type, $identifier, $channel, $code, $ip);
+        if (! $checked['success']) {
+            return SignInOutcome::refused($checked['message'] ?? 'That code is not right.', 'code');
+        }
+
+        return $this->alreadyTaken($type, $identifier);
+    }
+
+    /**
+     * A new account in one go: the agreement and the sign-up fields are checked BEFORE
+     * the code, so a used code isn't wasted on a form error.
+     *
+     * @param  array<string, mixed>  $fields
+     */
+    public function signUpWithCode(string $type, string $identifier, string $channel, string $code, ?string $ip, ?string $name, array $fields, bool $acceptedTerms, bool $skipCode = false): SignInOutcome
+    {
+        if ($refusal = $this->checkSignUpDetails(['fields' => $fields], $acceptedTerms)) {
+            return $refusal;
+        }
+        if (! $skipCode && ($refusal = $this->checkSignUpCode($type, $identifier, $channel, $code, $ip))) {
+            return $refusal;
+        }
+
+        return $this->createAccount($type, $identifier, $name, $fields, $acceptedTerms);
+    }
+
+    /**
+     * The Terms agreement (when the Terms are on) and the extra sign-up fields.
+     *
+     * @param  array<string, mixed>  $input  the request: the fields under "fields"
+     */
+    public function checkSignUpDetails(array $input, bool $acceptedTerms): ?SignInOutcome
+    {
+        if (Terms::required() && ! $acceptedTerms) {
+            return SignInOutcome::refused('Please agree to the Terms and conditions and the Privacy policy.', 'accept_terms');
+        }
+        $validator = Validator::make($input, $this->registrationFields->validationRules());
+        if ($validator->fails()) {
+            return SignInOutcome::invalid($validator->errors()->toArray(), 'Please complete the required fields.');
+        }
+
+        return null;
+    }
+
+    /** The extra fields a new account is asked (empty: none). */
+    public function signUpFields(): array
+    {
+        return $this->registrationFields->presentableFields();
+    }
+
+    /**
+     * Make the account for a checked email or mobile number.
+     *
+     * @param  array<string, mixed>  $fields
+     */
+    public function createAccount(string $type, string $identifier, ?string $name, array $fields, bool $acceptedTerms): SignInOutcome
+    {
+        if ($refusal = $this->alreadyTaken($type, $identifier)) {
+            return $refusal;
+        }
+
+        $meta = $this->registrationFields->metaPayload($fields);
+        // Only a name the person typed. Without one, register_user guesses it from the email
+        // or phone and does NOT mark it as theirs (name_confirmed), so forms leave "Name" for
+        // them to type; passing the guess here would make it look typed.
+        $name = trim((string) ($name ?? $fields['name'] ?? $meta['name'] ?? ''));
+
+        $user = RegistrationHelper::register_user(
+            name: $name !== '' ? $name : null,
+            identifierType: $type,
+            identifierValue: $identifier,
+            password: null,
+            email_verified: $type === 'email',
+            meta: $meta
+        );
+        if ($type === 'phone' && empty($user->phone_verified_at)) {
+            $user->forceFill(['phone_verified_at' => now()])->save();
+        }
+        $this->recordTermsIfAgreed($user, $acceptedTerms);
+
+        return SignInOutcome::signedIn($user, created: true);
+    }
+
+    /** Google: an ID token from Google sign-in (the app, or Google's button on the website). */
+    public function signInWithGoogle(string $idToken, bool $acceptedTerms): SignInOutcome
+    {
+        $googleUser = GoogleAccounts::fromIdToken($idToken);
+        if (! $googleUser) {
+            return SignInOutcome::refused('Google sign-in could not be checked. Please try again.', 'id_token');
+        }
+
+        $isNew = ! UserModel::query()->where('email', $googleUser->email)->exists();
+        if ($isNew && Terms::required() && ! $acceptedTerms) {
+            return SignInOutcome::refused('Please agree to the Terms and conditions and the Privacy policy.', 'accept_terms');
+        }
+        $user = GoogleAccounts::sync($googleUser);
+        $this->recordTermsIfAgreed($user, $acceptedTerms);
+
+        return SignInOutcome::signedIn($user, created: $isNew);
+    }
+
+    public function googleAvailable(): bool
+    {
+        return GoogleAccounts::provider() !== null;
+    }
+
+    /**
+     * App store review: the settings app_review_identifier + app_review_code sign in without
+     * a real code (off while either is empty).
+     */
+    public function isReviewLogin(string $normalizedIdentifier): bool
+    {
+        $conf = ConfProvider::from(Module::USER_MGMT);
+        $reviewIdentifier = trim((string) $conf->app_review_identifier);
+        $reviewCode = trim((string) $conf->app_review_code);
+        if ($reviewIdentifier === '' || $reviewCode === '') {
+            return false;
+        }
+        $reviewNormalized = (string) ($this->identifiers->resolve($reviewIdentifier, null)['normalized_identifier'] ?? '');
+
+        return $reviewNormalized !== '' && hash_equals($reviewNormalized, $normalizedIdentifier);
+    }
+
+    public function isReviewCode(string $code): bool
+    {
+        return hash_equals((string) ConfProvider::from(Module::USER_MGMT)->app_review_code, $code);
+    }
+
+    /** Agreed to the Terms on the first step: recorded (once) now that they're in. */
+    public function recordTermsIfAgreed(Model $user, bool $acceptedTerms): void
+    {
+        if ($acceptedTerms && Terms::required() && ! Terms::hasAccepted($user)) {
+            Terms::record($user);
+        }
+    }
+
+    private function alreadyTaken(string $type, string $identifier): ?SignInOutcome
+    {
+        return $this->identifiers->findUserByIdentifier($type, $identifier)
+            ? SignInOutcome::refused('This email or mobile number already has an account. Please sign in instead.', 'identifier')
+            : null;
+    }
+}

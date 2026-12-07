@@ -104,13 +104,9 @@
                 </div>
 
                 {{-- A new account: the few details the app asks for. --}}
+                {{-- Its form schema (unified-register-details) is built from the sign-up field settings. --}}
                 <div id="unified-registration-section" class="d-none">
-                    <form id="unified-registration-form" class="d-grid gap-3">
-                        <div id="unified-registration-fields" class="d-grid gap-3"></div>
-                        <div class="d-flex justify-content-end">
-                            <button type="button" class="btn btn-sm btn-primary" id="unified-complete-registration-button">Create my account</button>
-                        </div>
-                    </form>
+                    @include('userinterface::components.form', ['id' => 'unified-register-details'])
                 </div>
 
                 <div id="unified-feedback" class="small text-muted mt-3 text-center" aria-live="polite"></div>
@@ -131,9 +127,9 @@
     .unified-step-head h4 { font-size: 1.5rem; }
     .unified-identity { display: flex; align-items: center; justify-content: space-between; gap: .75rem;
         padding: .6rem .9rem; border-radius: 999px; background: var(--bs-tertiary-bg); }
-    #unified-otp-section input[name="otp"] { font-size: 1.75rem; letter-spacing: .55em; text-align: center;
+    #unified-otp-section input[name="code"] { font-size: 1.75rem; letter-spacing: .55em; text-align: center;
         font-family: Consolas, Menlo, monospace; padding-left: .55em; }
-    #unified-otp-section input[name="otp"]::placeholder { letter-spacing: normal; font-size: 1rem; font-family: inherit; }
+    #unified-otp-section input[name="code"]::placeholder { letter-spacing: normal; font-size: 1rem; font-family: inherit; }
 </style>
 @endpush
 
@@ -146,12 +142,19 @@
             // 'identify' and 'verifyOtp' aren't listed here — both forms now
             // carry their own endpoint from the schema (unified-identify-*/
             // unified-verify-otp), not this object.
+            // The same sign-in routes as the apps (/api/user-management/v1/auth/*): from this
+            // page they sign in with a session. Sending and resending a code are one route.
             const endpoints = {
                 country: @json(route('auth.unified.country')),
-                sendOtp: @json(route('auth.unified.otp.send')),
-                resendOtp: @json(route('auth.unified.otp.resend')),
-                completeRegistration: @json(route('auth.unified.register.complete'))
+                sendOtp: @json(route('api.user-management.v1.auth.code.request')),
+                resendOtp: @json(route('api.user-management.v1.auth.code.request'))
             };
+
+            // The API's standard answer keeps its data under response_schema.data.
+            function apiData(response) {
+                const body = response || {};
+                return (body.response_schema && body.response_schema.data) || body.data || body;
+            }
 
             const elements = {
                 identifyWrap: document.getElementById('unified-identify-wrap'),
@@ -164,9 +167,6 @@
                 switchToOtpButton: document.getElementById('unified-switch-to-otp'),
                 switchToPasswordButton: document.getElementById('unified-switch-to-password'),
                 registrationSection: document.getElementById('unified-registration-section'),
-                registrationForm: document.getElementById('unified-registration-form'),
-                registrationFields: document.getElementById('unified-registration-fields'),
-                completeRegistrationButton: document.getElementById('unified-complete-registration-button'),
                 identity: document.getElementById('unified-identity'),
                 identityText: document.getElementById('unified-identity-text'),
                 stepTitle: document.getElementById('unified-step-title'),
@@ -205,7 +205,7 @@
             // separate from the identify tabs — resolved the same on-demand
             // way as the identifier inputs.
             function getVerifyOtpInput() {
-                return document.querySelector('#unified-verify-otp [name="otp"]');
+                return document.querySelector('#unified-verify-otp [name="code"]');
             }
 
             // Generic setter for a field inside a schema-rendered form that
@@ -229,7 +229,9 @@
             }
 
             const state = {
-                flowToken: null,
+                acceptTerms: false,
+                code: null,
+                registrationFields: [],
                 identifierType: null,
                 identifier: null,
                 deliveryChannel: null,
@@ -288,7 +290,6 @@
                 elements.registrationSection.classList.add('d-none');
                 elements.switchToOtpButton.classList.add('d-none');
                 elements.switchToPasswordButton.classList.add('d-none');
-                elements.registrationFields.innerHTML = '';
 
                 const otpInput = getVerifyOtpInput();
                 if (otpInput) {
@@ -329,7 +330,9 @@
             }
 
             function resetState() {
-                state.flowToken = null;
+                state.acceptTerms = false;
+                state.code = null;
+                state.registrationFields = [];
                 state.identifierType = null;
                 state.identifier = null;
                 state.deliveryChannel = null;
@@ -404,38 +407,11 @@
                 return data;
             }
 
-            function otpPayload() {
+            function otpPayload(operation) {
                 return {
-                    flow_token: state.flowToken,
-                    identifier_type: state.identifierType,
                     identifier: state.identifier,
-                    delivery_channel: state.deliveryChannel
+                    resend: operation === 'resend'
                 };
-            }
-
-            function renderRegistrationFields(fields) {
-                elements.registrationFields.innerHTML = '';
-
-                fields.forEach(function (field) {
-                    const wrap = document.createElement('div');
-                    const label = document.createElement('label');
-                    const input = document.createElement('input');
-
-                    label.className = 'form-label';
-                    label.setAttribute('for', 'field-' + field.identifier);
-                    label.textContent = field.label;
-
-                    input.className = 'form-control';
-                    input.id = 'field-' + field.identifier;
-                    input.name = 'fields[' + field.identifier + ']';
-                    input.type = field.field_type === 'date' ? 'date' : field.field_type === 'email' ? 'email' : 'text';
-                    input.value = field.default_value || '';
-                    input.required = Boolean(field.required);
-
-                    wrap.appendChild(label);
-                    wrap.appendChild(input);
-                    elements.registrationFields.appendChild(wrap);
-                });
             }
 
             async function detectCountry() {
@@ -465,10 +441,10 @@
             // *result*, via the lab-form:submitted event, since that response
             // is flow state (existing vs new, available login methods) the
             // engine has no way to act on by itself.
-            function handleIdentifySubmitted(response, formId) {
-                const data = (response && response.data) || response || {};
+            function handleIdentifySubmitted(response, formId, payload) {
+                const data = apiData(response);
 
-                if (!data.flow_token) {
+                if (!data.status) {
                     // A non-2xx/parse-failure case reaches here too (the
                     // engine already rendered its own inline error) — nothing
                     // useful to branch on.
@@ -478,20 +454,18 @@
                 resetPanels();
 
                 state.identifierType = data.identifier_type;
-                state.flowToken = data.flow_token;
                 state.identifier = data.normalized_identifier;
                 state.deliveryChannel = data.delivery_channel;
                 state.status = data.status;
+                state.registrationFields = data.registration_fields || [];
                 state.hasPasswordOption = (data.available_login_methods || []).includes('password') && Boolean(data.password_login_email);
+                // Agreed to the Terms on this step: sent again with the code (the API keeps no state).
+                const agreed = payload ? payload.accept_terms : false;
+                state.acceptTerms = agreed === true || agreed === 1 || agreed === '1' || agreed === 'on' || agreed === 'true';
 
-                // The verify-OTP form's flow_token/identifier_type/identifier/
-                // delivery_channel are hidden fields — VerifyIdentifierOtpRequest
-                // requires all four alongside the otp digits, but only the
-                // identify step's response tells us their values.
-                setSchemaFieldValue('unified-verify-otp', 'flow_token', state.flowToken, 20);
-                setSchemaFieldValue('unified-verify-otp', 'identifier_type', state.identifierType, 20);
+                // The verify form's hidden fields: who, and the agreement.
                 setSchemaFieldValue('unified-verify-otp', 'identifier', state.identifier, 20);
-                setSchemaFieldValue('unified-verify-otp', 'delivery_channel', state.deliveryChannel, 20);
+                setSchemaFieldValue('unified-verify-otp', 'accept_terms', state.acceptTerms ? '1' : '0', 20);
 
                 // Who is signing in, with Change.
                 elements.identityText.textContent = state.identifier || '';
@@ -522,7 +496,7 @@
                 setFeedback('Sending your code…', 'muted');
 
                 try {
-                    const data = await postJson(url, otpPayload());
+                    const data = apiData(await postJson(url, otpPayload(operation)));
                     setFeedback('Code sent. It can take a minute to arrive.', 'success');
                     state.otpSent = true;
                     setOtpDispatched(true);
@@ -549,53 +523,31 @@
             // engine itself; this only needs to handle the non-redirect
             // "verified, now complete registration" branch.
             function handleVerifyOtpSubmitted(response) {
-                const data = (response && response.data) || response || {};
+                // Signed in: the form follows the redirect_url itself.
+                setFeedback((response && response.message) || 'Signed in.', 'success');
+                log('info', 'Unified auth code verified.', {});
+            }
 
-                if (data.requires_registration_fields) {
-                    renderRegistrationFields(data.fields || []);
-                    elements.otpSection.classList.add('d-none');
-                    elements.registrationSection.classList.remove('d-none');
-                    setStep('Almost done', 'A few details to finish creating your account.');
-                    setFeedback('', 'muted');
+            // A new account that must answer extra sign-up fields: the API checks those
+            // BEFORE the code (so the code is not used up), and refuses with fields.* errors.
+            // Then the fields show, and the same code is sent again with them.
+            function handleVerifyOtpFailed(detail) {
+                const errors = (detail && detail.errors) || {};
+                const needsFields = Object.keys(errors).some(function (key) { return key.indexOf('fields.') === 0; });
+
+                if (!needsFields || state.status !== 'new' || !state.registrationFields.length) {
                     return;
                 }
 
-                setFeedback(data.message || 'Verification successful.', 'success');
-                log('info', 'Unified auth OTP verification succeeded.', data);
-            }
-
-            async function completeRegistration() {
-                setLoading(elements.completeRegistrationButton, true, 'Creating...');
-                setFeedback('Creating your account.', 'muted');
-
-                const formData = new FormData(elements.registrationForm || document.getElementById('unified-registration-form'));
-                const fields = {};
-
-                formData.forEach(function (value, key) {
-                    const match = key.match(/^fields\[(.+)\]$/);
-                    if (match) {
-                        fields[match[1]] = value;
-                    }
-                });
-
-                try {
-                    // The Terms / Privacy agreement was given on the first step.
-                    const data = await postJson(endpoints.completeRegistration, {
-                        flow_token: state.flowToken,
-                        fields: fields
-                    });
-                    setFeedback(data.message || 'Account created successfully.', 'success');
-
-                    if (data.redirect_url) {
-                        window.location.href = data.redirect_url;
-                        return;
-                    }
-                } catch (error) {
-                    setFeedback(error.message || 'Unable to complete registration.', 'error');
-                    log('error', 'Unified auth registration completion failed.', { error: error.message || 'unknown_error' });
-                } finally {
-                    setLoading(elements.completeRegistrationButton, false, 'Creating...');
-                }
+                // The details form (a form schema) sends the same code again, with the fields.
+                state.code = detail.payload ? detail.payload.code : null;
+                setSchemaFieldValue('unified-register-details', 'identifier', state.identifier, 20);
+                setSchemaFieldValue('unified-register-details', 'accept_terms', state.acceptTerms ? '1' : '0', 20);
+                setSchemaFieldValue('unified-register-details', 'code', state.code || '', 20);
+                elements.otpSection.classList.add('d-none');
+                elements.registrationSection.classList.remove('d-none');
+                setStep('Almost done', 'A few details to finish creating your account.');
+                setFeedback('', 'muted');
             }
 
             elements.resetButton.addEventListener('click', resetState);
@@ -603,18 +555,23 @@
             elements.switchToPasswordButton.addEventListener('click', showPasswordPanel);
             elements.sendOtpButton.addEventListener('click', function () { sendOtp(endpoints.sendOtp, 'send'); });
             elements.resendOtpButton.addEventListener('click', function () { sendOtp(endpoints.resendOtp, 'resend'); });
-            elements.completeRegistrationButton.addEventListener('click', completeRegistration);
 
             window.addEventListener('lab-form:submitted', function (event) {
                 const formId = event.detail && event.detail.formId;
                 if (formId === 'unified-identify-email' || formId === 'unified-identify-phone') {
                     // This page shows the next step itself: the form mustn't reload the page.
                     event.preventDefault();
-                    handleIdentifySubmitted(event.detail.response, formId);
-                } else if (formId === 'unified-verify-otp') {
-                    // A redirect_url (signed in) is still followed by the form; otherwise the next step shows here.
+                    handleIdentifySubmitted(event.detail.response, formId, event.detail.payload);
+                } else if (formId === 'unified-verify-otp' || formId === 'unified-register-details') {
+                    // A redirect_url (signed in) is still followed by the form.
                     event.preventDefault();
                     handleVerifyOtpSubmitted(event.detail.response);
+                }
+            });
+
+            window.addEventListener('lab-form:submit-failed', function (event) {
+                if (event.detail && event.detail.formId === 'unified-verify-otp') {
+                    handleVerifyOtpFailed(event.detail);
                 }
             });
 

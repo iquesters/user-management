@@ -27,7 +27,7 @@ There is no `config/user-management.php` and no `.env` keys; the DB is the only 
 | `organisation_needed` | `ORGANISATION_NEEDED` | `false` | Require an organisation for users |
 | `signin_identifier` | `SIGNIN_IDENTIFIER` | `email` | Identifier used to sign in |
 | `signin_flow` | `SIGNIN_FLOW` | `classic` | `classic` or `unified` sign-in |
-| `auth_form_type` | `AUTH_FORM_TYPE` | `classic` | Which form auth pages render (see below) |
+| `auth_form_type` | `AUTH_FORM_TYPE` | `schema` | Which form auth pages render (see below) |
 | `recaptcha.*` | `$RECAPTCHA~…` | disabled | reCAPTCHA v3: `enabled`, `site_key`, `secret_key` |
 | `social_login.*` | `$SOCIAL_LOGIN~…` | disabled | See [social-login-configuration.md](social-login-configuration.md) |
 | `whatsapp_login.*` | `$WHATSAPP_LOGIN~…` | disabled | WhatsApp OTP login |
@@ -35,15 +35,35 @@ There is no `config/user-management.php` and no `.env` keys; the DB is the only 
 
 ## Auth form type
 
-`auth_form_type` controls the login, register, forgot password, reset password and setup pages:
+`auth_form_type` controls the login, register, forgot password, reset password, setup,
+confirm password and verify email pages:
 
 | Value | Renders |
 |---|---|
-| `classic` (default) | The Blade form only |
-| `schema` | The form-schema form only (needs iquesters/user-interface and seeded schemas) |
-| `both` | Both side by side (for comparing while building schemas) |
+| `schema` (default since 2.7) | The form-schema form only (needs iquesters/user-interface and seeded schemas) |
+| `classic` (**deprecated**, removed in 3.0) | The hand-written Blade form only |
+| `both` (**deprecated**, removed in 3.0) | Both side by side (for comparing while building schemas) |
 
-Unknown values, or `schema`/`both` without user-interface installed, fall back to `classic`.
+Unknown values become `schema`; without user-interface installed (no form engine) the pages fall
+back to `classic`.
+
+Every auth form is a form schema, seeded by `php artisan user-management:seed`:
+
+| Page | Form schema(s) |
+|---|---|
+| Login | `login-with-password` |
+| Register | `register` |
+| Setup | `setup-form` |
+| Forgot / reset password | `password_reset_link-form`, `password_reset-form` |
+| Confirm password | `password-confirm-form` |
+| Verify email | `verification-send-form`, `logout-form` |
+| Accept terms | `accept-terms`, `logout-form` |
+| Unified sign-in | `unified-identify-email`, `unified-identify-phone`, `unified-verify-otp`, `unified-login-with-password`, `unified-register-details` |
+
+`unified-register-details` (a new account's sign-up fields) is built from the `registration_fields`
+settings by `AuthFormSchema::syncRegistrationDetails()`, on seeding and whenever the sign-in page
+opens, so it follows the settings. Its fields are marked `meta`: the form sends them as `meta`, which
+the sign-in API reads as the sign-up fields.
 Resolved by `Support\AuthFormSchema::formType()` / `showsClassic()` / `showsSchema()`.
 
 Both forms support:

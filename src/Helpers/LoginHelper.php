@@ -44,6 +44,19 @@ class LoginHelper extends BaseAuthHelper
     }
 
     /**
+     * A sign-in from the app (sign-in API): the login times and device noted as for the
+     * website, without a browser session (the app holds its own token).
+     */
+    public static function record_app_login(User $user): void
+    {
+        try {
+            self::update_login_info($user);
+        } catch (\Throwable $e) {
+            static::logError('Recording the app login failed: '.$e->getMessage());
+        }
+    }
+
+    /**
      * Ensure user has a valid Sanctum token for API access
      *
      * @return string Returns the PLAIN TEXT token

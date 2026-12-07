@@ -27,7 +27,8 @@ class UserManagementConf extends BaseConf
 
     protected string $signin_flow;
 
-    // Which form the auth pages render: classic | schema | both
+    // Which form the auth pages render: schema (default) | classic | both.
+    // @deprecated since 2.7: 'classic' and 'both' (the hand-written Blade forms); removed in 3.0.
     protected string $auth_form_type;
 
     /** People must agree to the Terms and the Privacy policy (sign-up, and again when terms_version changes). */
@@ -35,6 +36,15 @@ class UserManagementConf extends BaseConf
 
     /** Version of the platform's Terms / Privacy policy (e.g. its date). Changing it asks everyone to agree again. */
     protected string $terms_version;
+
+    /**
+     * App store review: an account the store's reviewer signs in with, without a real
+     * code being sent (app sign-in API). Identifier = an email or phone; code = what
+     * the reviewer types. Both empty (the default): off. Turn it off once approved.
+     */
+    protected string $app_review_identifier;
+
+    protected string $app_review_code;
 
         protected RecaptchaConf $recaptcha;
 
@@ -54,10 +64,14 @@ class UserManagementConf extends BaseConf
         $default_values->organisation_needed = false;
         $default_values->signin_identifier = 'email';
         $default_values->signin_flow = 'classic';
-        $default_values->auth_form_type = 'classic';
+        // Form schemas. The hand-written forms ('classic', 'both') are deprecated, removed in 3.0.
+        $default_values->auth_form_type = 'schema';
 
         $default_values->terms_required = true;
         $default_values->terms_version = '2026-11-25';
+
+        $default_values->app_review_identifier = '';
+        $default_values->app_review_code = '';
 
         $default_values->recaptcha = new RecaptchaConf;
         $default_values->recaptcha->prepareDefault($default_values->recaptcha);
@@ -84,6 +98,8 @@ class UserManagementConf extends BaseConf
             'auth_form_type' => 'in:classic,schema,both',
             'terms_required' => 'boolean',
             'terms_version' => 'string|max:32',
+            'app_review_identifier' => 'nullable|string|max:255',
+            'app_review_code' => 'nullable|string|max:32',
         ];
     }
 }

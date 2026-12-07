@@ -2,6 +2,7 @@
 
 namespace Iquesters\UserManagement\Http\Controllers\Auth;
 
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -22,7 +23,7 @@ class ConfirmablePasswordController extends Controller
     /**
      * Confirm the user's password.
      */
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request): RedirectResponse|JsonResponse
     {
         if (! Auth::guard('web')->validate([
             'email' => $request->user()->email,
@@ -35,6 +36,13 @@ class ConfirmablePasswordController extends Controller
 
         $request->session()->put('auth.password_confirmed_at', time());
 
-        return redirect()->intended(route('dashboard', absolute: false));
+        $redirect = redirect()->intended(route('dashboard', absolute: false));
+
+        // The password-confirm form schema submits with fetch() and follows redirect_url.
+        if ($request->expectsJson()) {
+            return response()->json(['success' => true, 'message' => 'Password confirmed.', 'redirect_url' => $redirect->getTargetUrl()]);
+        }
+
+        return $redirect;
     }
 }

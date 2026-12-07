@@ -1,5 +1,15 @@
 # Upgrading iquesters/user-management
 
+## 2.6 → 2.7
+
+- **The auth pages render form schemas by default** (`auth_form_type` default `schema`, was
+  `classic`). Run `php artisan user-management:seed` so every schema exists (new:
+  `password-confirm-form`, `verification-send-form`, `logout-form`, `unified-register-details`).
+  A site that set `auth_form_type` keeps its value; to keep the hand-written forms for now, set it
+  to `classic`. `classic` and `both` are **deprecated** and removed in 3.0.
+- The older unified sign-in step routes (`POST auth/identify`, `auth/otp/*`,
+  `auth/register/complete`) are deprecated and removed in 3.0; they still work. See CHANGELOG.
+
 ## 1.x → 2.0
 
 Upgrade together with foundation, user-interface and organisation; follow foundation's

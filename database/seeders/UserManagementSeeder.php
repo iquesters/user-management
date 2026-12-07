@@ -601,6 +601,61 @@ class UserManagementSeeder extends BaseSeeder
             ],
         ]);
 
+        // Ask for the password again before a sensitive page (/confirm-password).
+        // ConfirmablePasswordController::store answers JSON with redirect_url.
+        $this->upsertFormSchema('password-confirm-form', 'Confirm password', 'Confirm your password before a sensitive page', [
+            'endpoint' => '/confirm-password',
+            'method' => 'POST',
+            'allowCancel' => false,
+            'modes' => ['edit' => ['allowCancel' => false]],
+            'defaultFieldSize' => 12,
+            'submitButtonLabel' => 'Confirm',
+            'fields' => [
+                [
+                    'id' => 'password',
+                    'label' => 'Password',
+                    'type' => 'password',
+                    'required' => true,
+                    'autocomplete' => 'current-password',
+                    'autofocus' => true,
+                ],
+            ],
+        ]);
+
+        // Send the email verification link again (verify-email page). Only a button.
+        $this->upsertFormSchema('verification-send-form', 'Resend verification email', 'Send the email verification link again', [
+            'endpoint' => '/email/verification-notification',
+            'method' => 'POST',
+            'allowCancel' => false,
+            'modes' => ['edit' => ['allowCancel' => false]],
+            'defaultFieldSize' => 12,
+            'submitButtonLabel' => 'Resend verification email',
+            'fields' => [],
+        ]);
+
+        // Sign out (verify-email and accept-terms pages). Only a button;
+        // AuthenticatedSessionController::destroy answers JSON with redirect_url.
+        $this->upsertFormSchema('logout-form', 'Sign out', 'Sign out of this browser', [
+            'endpoint' => '/logout',
+            'method' => 'POST',
+            'allowCancel' => false,
+            'modes' => ['edit' => ['allowCancel' => false]],
+            'defaultFieldSize' => 12,
+            'submitButtonLabel' => 'Sign out',
+            'disableSnackbar' => true,
+            'fields' => [],
+            'actions' => [
+                [
+                    'type' => 'submit',
+                    'route' => '#',
+                    'text' => 'Sign out',
+                    'element' => ['type' => 'button', 'color' => 'secondary', 'variant' => 'outline', 'size' => 'sm'],
+                    'align' => 'end',
+                    'row' => 0,
+                ],
+            ],
+        ]);
+
         $this->upsertFormSchema('password_reset_link-form', 'Forgot Password', 'Request a password reset link by email', [
             'endpoint' => '/forgot-password',
             'method' => 'POST',
@@ -682,8 +737,11 @@ class UserManagementSeeder extends BaseSeeder
         // page's JS to branch on (show password vs OTP panel), not a
         // redirect_url the engine could act on by itself — wired via the
         // lab-form:submitted event instead of the engine's defaults.
+        // The same sign-in routes as the apps (/api/user-management/v1/auth/*, one shared
+        // SignInService); from this site's own pages they sign in with a session. The older
+        // /auth/identify, /auth/otp/* routes are deprecated (kept for older pages until 3.0).
         $identifyCommon = [
-            'endpoint' => '/auth/identify',
+            'endpoint' => '/api/user-management/v1/auth/identify',
             'method' => 'POST',
             'allowCancel' => false,
             'modes' => [
@@ -765,14 +823,13 @@ class UserManagementSeeder extends BaseSeeder
         ]);
 
         // Verify-OTP is its own schema/card, deliberately separate from the
-        // two identify tabs above — flow_token/identifier_type/identifier/
-        // delivery_channel are carried as hidden fields, populated by JS
-        // from the identify step's response (VerifyIdentifierOtpRequest
-        // requires all four alongside otp). Send/Resend stay custom buttons
+        // two identify tabs above — identifier and accept_terms are carried as
+        // hidden fields, filled by JS from the identify step (the API is
+        // stateless: no flow token). Send/Resend stay custom buttons
         // outside this form — their auto-trigger/cooldown behavior doesn't
         // map onto the generic submit-button engine.
         $this->upsertFormSchema('unified-verify-otp', 'Unified Sign-in — Verify OTP', 'Identifier-first login/registration OTP verification step', [
-            'endpoint' => '/auth/otp/verify',
+            'endpoint' => '/api/user-management/v1/auth/code/verify',
             'method' => 'POST',
             'allowCancel' => false,
             'modes' => [
@@ -782,12 +839,11 @@ class UserManagementSeeder extends BaseSeeder
             'submitButtonLabel' => 'Continue',
             'disableSnackbar' => true,
             'fields' => [
-                ['id' => 'flow_token', 'type' => 'hidden', 'required' => true],
-                ['id' => 'identifier_type', 'type' => 'hidden', 'required' => true],
+                // Filled by the page from the first step: who, and whether they agreed to the Terms.
                 ['id' => 'identifier', 'type' => 'hidden', 'required' => true],
-                ['id' => 'delivery_channel', 'type' => 'hidden', 'required' => true],
+                ['id' => 'accept_terms', 'type' => 'hidden', 'required' => false],
                 [
-                    'id' => 'otp',
+                    'id' => 'code',
                     'label' => 'Code',
                     'type' => 'text',
                     'required' => true,
@@ -804,6 +860,9 @@ class UserManagementSeeder extends BaseSeeder
                 ],
             ],
         ]);
+
+        // A new account's sign-up fields ("Almost done"), built from the registration_fields settings.
+        \Iquesters\UserManagement\Support\AuthFormSchema::syncRegistrationDetails();
 
         // The unified flow's password step for an already-identified,
         // already-has-a-password account. Posts to the same /login as

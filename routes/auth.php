@@ -38,6 +38,9 @@ Route::middleware('web')->group(function () {
         Route::post('login', [AuthenticatedSessionController::class, 'store']);
         Route::get('auth/unified', [UnifiedAuthController::class, 'show'])->name('auth.unified');
         Route::get('auth/unified/country', [UnifiedAuthController::class, 'country'])->name('auth.unified.country');
+        // @deprecated since 2.7, removed in 3.0: the older sign-in page's steps (still used by
+        // sites on it, e.g. the alumni app). New sign-in: /api/user-management/v1/auth/*.
+        // Both run the same Services\SignIn\SignInService.
         Route::post('auth/identify', [UnifiedAuthController::class, 'identify'])->name('auth.unified.identify');
         Route::post('auth/otp/send', [UnifiedAuthController::class, 'sendOtp'])->name('auth.unified.otp.send');
         Route::post('auth/otp/verify', [UnifiedAuthController::class, 'verifyOtp'])->name('auth.unified.otp.verify');

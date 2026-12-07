@@ -87,6 +87,14 @@
       "providers": [
         "Iquesters\\UserManagement\\UserManagementServiceProvider"
       ]
+    },
+    "platform": {
+      "api": {
+        "prefix": "user-management",
+        "versions": {
+          "v1": "routes/api.v1.php"
+        }
+      }
     }
   },
   "minimum-stability": "dev",
