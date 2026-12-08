@@ -116,3 +116,9 @@ check, and signs in with a session; anything else (an app) gets a token and must
 
 Add a new rule to the service, never to a controller. The deprecated web routes stay
 for sites on the older sign-in page (the alumni app on 2.6) and go in 3.0.
+
+## Settings
+
+- `GET /settings` (token): `{form: {fields, submit_label}, values}`, the website's Settings form (form schema `user-profile`) with only what an app shows: name, email (read-only), country code and mobile, time zone, date format, clock.
+- `PATCH /me` (token): `name` (required), and optionally `phone_code` + `phone` (as Settings: one account per number; a new number isn't verified until they sign in with it by code; empty removes it, but not when it is the only way to sign in), `timezone`, `date_format` (`dmy`, `mdy`, `dmy_num`, `mdy_num`, `ymd`), `clock` (`12`, `24`); empty: the device's own. Answers `{user}`.
+- `user.time` (in `me` and every sign-in): `{timezone, date_format, clock}`, null each for the device's own, so the app shows dates as on the website.

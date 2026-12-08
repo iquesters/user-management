@@ -165,21 +165,67 @@ class AppAuthController extends Controller
     }
 
     /**
-     * Save the person's own name (e.g. the "What should we call you?" step after a
-     * first sign-in with a code). Like Settings: it is theirs now, so forms prefill it.
+     * Settings in the app: the website's Settings form (form schema "user-profile"), the parts
+     * an app shows (name, mobile, date and time), with their values.
+     */
+    public function settings(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $schema = json_decode((string) \Illuminate\Support\Facades\DB::table('form_schemas')->where('slug', 'user-profile')->value('schema'), true) ?: [];
+        $keep = ['name', 'email', 'phone_code', 'phone', 'section_time', 'timezone', 'date_format', 'clock'];
+        $fields = array_values(array_filter($schema['fields'] ?? [], fn ($f) => in_array($f['id'] ?? null, $keep, true)));
+        [$code, $number] = \Iquesters\Foundation\Support\Phone::split($user->phone);
+
+        return ApiResponse::success([
+            'form' => ['fields' => $fields, 'submit_label' => 'Save'],
+            'values' => [
+                'name' => $user->name,
+                'email' => $user->email,
+                'phone_code' => $code,
+                'phone' => $number,
+                'timezone' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::TIMEZONE) ?? '',
+                'date_format' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::DATE_FORMAT) ?? '',
+                'clock' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::CLOCK) ?? '',
+            ],
+        ], 'Settings.');
+    }
+
+    /**
+     * Save the person's own name (e.g. the "What should we call you?" step after a first
+     * sign-in with a code), and from Settings their mobile and how dates and times are shown.
+     * Like the website's Settings: the name and mobile are theirs now, so forms prefill them.
      */
     public function updateMe(Request $request): JsonResponse
     {
-        $validator = Validator::make($request->all(), ['name' => ['required', 'string', 'max:255']]);
+        $validator = Validator::make($request->all(), [
+            'name' => ['required', 'string', 'max:255'],
+            'timezone' => ['nullable', 'string', 'timezone:all'],
+            'date_format' => ['nullable', Rule::in(array_keys(\Iquesters\Foundation\Support\LocalTime::DATE_FORMATS))],
+            'clock' => ['nullable', Rule::in(['12', '24'])],
+            'phone_code' => ['nullable', Rule::in(\Iquesters\Foundation\Support\Phone::codes())],
+            'phone' => ['nullable', 'string', 'max:25', new \Iquesters\Foundation\Rules\MobileNumber('phone_code')],
+        ], ['name.required' => 'Please enter your name.']);
         if ($validator->fails()) {
-            return ApiResponse::validationError($validator->errors()->toArray(), 'Please enter your name.');
+            return ApiResponse::validationError($validator->errors()->toArray(), $validator->errors()->first());
         }
+        $validated = $validator->validated();
 
         $user = $request->user();
-        $user->update(['name' => trim((string) $request->input('name'))]);
+        if ($request->has('phone')) {
+            try {
+                \Iquesters\UserManagement\Support\AccountPhone::save($user, $validated['phone_code'] ?? null, $validated['phone'] ?? null);
+            } catch (\Illuminate\Validation\ValidationException $e) {
+                return ApiResponse::validationError($e->errors(), collect($e->errors())->flatten()->first());
+            }
+        }
+        $user->update(['name' => trim((string) $validated['name'])]);
         NameConfirmation::confirm($user);
+        // Only when sent (the name step sends the name alone).
+        if ($request->hasAny(['timezone', 'date_format', 'clock'])) {
+            \Iquesters\UserManagement\Support\TimePreferences::save($user, $validated);
+        }
 
-        return ApiResponse::success(['user' => $this->userData($user->fresh())], 'Name saved.');
+        return ApiResponse::success(['user' => $this->userData($user->fresh())], $request->has('phone') ? 'Settings saved.' : 'Name saved.');
     }
 
     /** Sign out of this device (its token is removed). */
@@ -370,6 +416,12 @@ class AppAuthController extends Controller
             'phone_verified' => ! empty($user->phone_verified_at),
             'name_confirmed' => NameConfirmation::isConfirmed($user),
             'terms_accepted' => ! Terms::required() || Terms::hasAccepted($user),
+            // How they chose to see dates and times (Settings); null: the device's own.
+            'time' => [
+                'timezone' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::TIMEZONE) ?: null,
+                'date_format' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::DATE_FORMAT) ?: null,
+                'clock' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::CLOCK) ?: null,
+            ],
         ];
     }
 

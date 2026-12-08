@@ -163,6 +163,36 @@ class AppSignInApiTest extends TestCase
             ->assertJsonPath('response_schema.data.user.name_confirmed', true);
     }
 
+    public function test_settings_in_the_app_save_the_mobile_and_how_times_are_shown(): void
+    {
+        $this->seed(\Iquesters\UserManagement\Database\Seeders\UserManagementSeeder::class);
+        $email = 'settings@example.test';
+        $this->postJson(self::API.'/code/request', ['identifier' => $email]);
+        $token = $this->postJson(self::API.'/code/verify', ['identifier' => $email, 'code' => $this->knownCode($email), 'device_name' => 'Phone', 'accept_terms' => true])
+            ->assertCreated()->json('response_schema.data.token');
+
+        // The website's Settings form, the parts an app shows.
+        $ids = array_column($this->withToken($token)->getJson(self::API.'/settings')->assertOk()
+            ->assertJsonPath('response_schema.data.values.email', $email)
+            ->json('response_schema.data.form.fields'), 'id');
+        $this->assertSame(['name', 'email', 'phone_code', 'phone', 'section_time', 'timezone', 'date_format', 'clock'], $ids);
+
+        $this->withToken($token)->patchJson(self::API.'/me', ['name' => 'Asha Roy', 'phone_code' => '+91', 'phone' => '12'])
+            ->assertStatus(422)->assertJsonValidationErrors('phone', 'response_schema.errors');
+        $this->withToken($token)->patchJson(self::API.'/me', ['name' => 'Asha Roy', 'phone_code' => '+91', 'phone' => '98000 00001', 'timezone' => 'Asia/Kolkata', 'clock' => '24', 'date_format' => ''])
+            ->assertOk()->assertJsonPath('response_schema.data.user.phone', '+919800000001')
+            ->assertJsonPath('response_schema.data.user.time', ['timezone' => 'Asia/Kolkata', 'date_format' => null, 'clock' => '24']);
+        $this->withToken($token)->getJson(self::API.'/settings')
+            ->assertJsonPath('response_schema.data.values.phone', '98000 00001')
+            ->assertJsonPath('response_schema.data.values.timezone', 'Asia/Kolkata')
+            ->assertJsonPath('response_schema.data.values.clock', '24');
+
+        // Someone else's number is refused.
+        \Iquesters\Foundation\Support\UserModel::query()->create(['name' => 'Other', 'email' => 'other@example.test', 'phone' => '+919800000002', 'password' => 'x']);
+        $this->withToken($token)->patchJson(self::API.'/me', ['name' => 'Asha Roy', 'phone_code' => '+91', 'phone' => '9800000002'])
+            ->assertStatus(422)->assertJsonPath('response_schema.errors.phone.0', 'This mobile number is linked to another account.');
+    }
+
     public function test_signed_in_calls_need_a_token(): void
     {
         $this->getJson(self::API.'/me')->assertUnauthorized();

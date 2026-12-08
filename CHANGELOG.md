@@ -6,6 +6,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 ## [Unreleased]
 
 ### Added
+
+- **Settings from the apps**: `GET auth/settings` gives the website's Settings form (form schema `user-profile`: name, email, mobile, date and time) and its values; `PATCH auth/me` also takes `phone_code`/`phone` (the same rules as Settings: one account per number, theirs now, empty removes it when there is an email) and `timezone`, `date_format`, `clock` (empty: the device's own). `me` and every sign-in answer the person's choices as `user.time`. The website's Settings and the API share `Support\AccountPhone`.
+
 - **Sign-in API for apps** (`/api/user-management/v1/auth/…`, `Http\Controllers\Api\AppAuthController`): the same accounts, codes and rules as the website's sign-in, without a browser session. `code/request` and `code/verify` (email or WhatsApp code; the account is made on first sign-in, with the Terms agreement and any sign-up fields), `google` (the ID token from Google sign-in in the app), then with the token: `me`, `PATCH me` (save their own name, e.g. a name step after the first sign-in), `logout`, `devices` (list, sign one out), `DELETE me` (delete my account, which app stores require). A **Sanctum token per device**: signing in again on the same `device_id` replaces its old token. Rate limit 20 a minute per IP (codes keep their own cooldown per address). See docs/developer/app-sign-in-api.md.
 - **The website signs in through the same API as the apps.** The sign-in page (`auth/unified`) now calls `/api/user-management/v1/auth/identify`, `code/request` and `code/verify` (its form schemas `unified-identify-email`, `unified-identify-phone` and `unified-verify-otp` point there). From the site's own pages these routes sign in with a **session** and answer `redirect_url`; apps still get a token. That is Sanctum's stateful middleware on the sign-in routes: a request whose Referer/Origin is the app's own domain (Sanctum's stateful list: `APP_URL`'s host by default) gets a session and the CSRF check. `device_name` is needed only by apps. **Run `php artisan user-management:seed`** to update the sign-in form schemas.
 - `POST auth/identify` {identifier}: new or existing account, how they can sign in, what a new account is asked; sends nothing (the website's first step). `code/request` takes `resend: true`.
@@ -14,61 +17,73 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 - `composer.json` declares the module's API (`extra.platform.api`), loaded by foundation's ModuleApi.
 
 ### Changed
+
 - **One sign-in code for the website and the apps** (`Services\SignIn\SignInService`): sending a code, checking it, making a new account (the Terms agreement, the sign-up fields, "already has an account", only a typed name kept as theirs, the mobile marked verified), Google, and the store review login. `Api\AppAuthController` (apps, a token) and `Auth\UnifiedAuthController` (the website, a session) only add how the person stays signed in, so the two can no longer drift apart. The password option after the first step is offered only to an account that has a password and was typed in by its email (a mobile number never reveals the account's email, and accounts made by code have no password to type). Behaviour otherwise unchanged, except one wording: an email or mobile that already has an account now reads "This email or mobile number already has an account. Please sign in instead." (was "This identifier is already linked to an account.").
 - **Every auth form is a form schema; the auth pages render form schemas by default** (`auth_form_type` default `schema`, was `classic`). New schemas: `password-confirm-form` (Confirm password), `verification-send-form` and `logout-form` (Verify email; Sign out also on Accept terms), and `unified-register-details` (the unified sign-in's "Almost done" step, which was a form built in JavaScript; now built from the `registration_fields` settings by `AuthFormSchema::syncRegistrationDetails()`, on seeding and when the sign-in page opens). `ConfirmablePasswordController::store`, `EmailVerificationNotificationController::store` and logout answer JSON (`redirect_url`) to those forms. `code/verify` also reads the sign-up fields as `meta` (how that form sends them) and then names refused ones `meta.x`, so each shows under its field. A site that set `auth_form_type` keeps its value. **Run `php artisan user-management:seed`.**
 - Google sign-in's find-or-create rules moved to `Support\GoogleAccounts`, shared by the website (One Tap, redirect) and the app; behaviour unchanged.
 
 ### Deprecated
+
 - **The hand-written auth forms**: `auth_form_type` `classic` and `both`, and the Blade `<form>`s on the login, register, setup, forgot/reset password, confirm password and verify email pages (marked `@deprecated` in the views). They still render for a site that sets `classic`/`both`. To be removed in 3.0.
 - **The website's older sign-in step routes**: `POST auth/identify`, `auth/otp/send`, `auth/otp/resend`, `auth/otp/verify`, `auth/register/complete` (`UnifiedAuthController::identify`, `sendOtp`, `resendOtp`, `verifyOtp`, `completeRegistration`). They keep working unchanged for sites on the older sign-in page (the alumni app on 2.6 signs in by email code through them), now on the shared sign-in code. This package's own sign-in page no longer uses them (it calls `/api/user-management/v1/auth/*`); a site that published and changed the sign-in view keeps working until 3.0. To be removed in 3.0. The sign-in page itself (`GET auth/unified`, `auth/unified/country`) is not deprecated.
 
 ## [2.6.0] – 2026-12-03
 
 ### Added
-- **Settings → Mobile: country code and number, editable** (was one read-only *Phone*). Stored as a sign-in by code stores it (`+919800000001`), so the number signs in too; one account per number ("linked to another account"); removing it needs an email to sign in with. Saving it marks it as theirs (user meta `phone_confirmed`, `PhoneConfirmation`); a new number is verified once they sign in with it by code. Foundation's `PersonPhone` asks here, so forms (event, membership, donate) prefill the mobile only when it is verified or saved by the person, never one an admin typed. Needs foundation 2.5. Run `php artisan user-management:seed` to update the Settings form.
+
+- **Settings → Mobile: country code and number, editable** (was one read-only _Phone_). Stored as a sign-in by code stores it (`+919800000001`), so the number signs in too; one account per number ("linked to another account"); removing it needs an email to sign in with. Saving it marks it as theirs (user meta `phone_confirmed`, `PhoneConfirmation`); a new number is verified once they sign in with it by code. Foundation's `PersonPhone` asks here, so forms (event, membership, donate) prefill the mobile only when it is verified or saved by the person, never one an admin typed. Needs foundation 2.5. Run `php artisan user-management:seed` to update the Settings form.
 
 ### Fixed
-- **Sign-in by code without a name no longer prefills the guessed name.** The code sign-up guessed the name itself (`pritam@…` → *Pritam*) and passed it on as if typed, so 2.5.0 marked it as the person's own and forms (event, membership, donate) prefilled it. Now only a typed name is passed on; the guess stays unconfirmed. For accounts made by code since 2.5.0, run once: `php artisan user-management:unconfirm-guessed-names --dry-run`, then without `--dry-run` (takes the mark off where the name is still exactly the guess; nothing deleted).
+
+- **Sign-in by code without a name no longer prefills the guessed name.** The code sign-up guessed the name itself (`pritam@…` → _Pritam_) and passed it on as if typed, so 2.5.0 marked it as the person's own and forms (event, membership, donate) prefilled it. Now only a typed name is passed on; the guess stays unconfirmed. For accounts made by code since 2.5.0, run once: `php artisan user-management:unconfirm-guessed-names --dry-run`, then without `--dry-run` (takes the mark off where the name is still exactly the guess; nothing deleted).
 
 ## [2.5.0] – 2026-12-01
 
 ### Added
-- **Whether a name is the person's own** (user meta `name_confirmed`, `NameConfirmation`): set when a name is given at sign-up (typed, or from Google) and when they save their name in Settings; not when the name is only guessed from their email or phone (`pritam@…` → *Pritam*). Foundation's `PersonName` asks here, so forms (event, membership, donate) prefill *Name* only with a name that is theirs, even one that looks like the guess. Needs foundation 2.4.
+
+- **Whether a name is the person's own** (user meta `name_confirmed`, `NameConfirmation`): set when a name is given at sign-up (typed, or from Google) and when they save their name in Settings; not when the name is only guessed from their email or phone (`pritam@…` → _Pritam_). Foundation's `PersonName` asks here, so forms (event, membership, donate) prefill _Name_ only with a name that is theirs, even one that looks like the guess. Needs foundation 2.4.
 
 ## [2.4.0] – 2026-12-01
 
 ### Added (date and time choices)
-- **Settings → Date and time**: each person chooses their **time zone**, **date format** (3 Jan 2027, Jan 3, 2027, 03/01/2027, 01/03/2027, 2027-01-03) and **clock** (12- or 24-hour); each defaults to *Automatic (this device)*. Saved as user metas (`display_timezone`, `display_date_format`, `display_clock`); foundation `LocalTime` uses them first (`TimePreferences`). Run `php artisan user-management:seed` to add the fields to the Settings form.
-- **The device's time zone, date format and clock are noted at every sign-in** (user metas `detected_timezone`, `detected_date_format`, `detected_clock`), apart from the person's own choice, so *Automatic* stays automatic. Used where there is no device to ask: emails to them, a new device's first page.
+
+- **Settings → Date and time**: each person chooses their **time zone**, **date format** (3 Jan 2027, Jan 3, 2027, 03/01/2027, 01/03/2027, 2027-01-03) and **clock** (12- or 24-hour); each defaults to _Automatic (this device)_. Saved as user metas (`display_timezone`, `display_date_format`, `display_clock`); foundation `LocalTime` uses them first (`TimePreferences`). Run `php artisan user-management:seed` to add the fields to the Settings form.
+- **The device's time zone, date format and clock are noted at every sign-in** (user metas `detected_timezone`, `detected_date_format`, `detected_clock`), apart from the person's own choice, so _Automatic_ stays automatic. Used where there is no device to ask: emails to them, a new device's first page.
 
 ### Changed
+
 - **Dates and times shown the way each viewer wants** (their time zone, date format and clock; foundation `LocalTime`): The profile's member since and last sign-in, the header's last login (was fixed to India time). Needs foundation 2.3. Stored times stay UTC; dates on their own (no time of day) are shown in the person's date format.
 
 ## [2.3.0] – 2026-11-27
 
 ### Fixed (unified sign-in)
-- **A proper sign-in code email**: the code in the subject (*482913 is your TTV Alumni code*, seen in the phone's notification), the app's logo and name, how long it is valid (`otp_ttl_minutes`). With iquesters/notifications it is the app message *Sign-in code* (wording editable by super-admins in Notifications → Templates; always sent; the code never stored in Sent messages); without it, a built-in email. It was a one-line plain-text email.
+
+- **A proper sign-in code email**: the code in the subject (_482913 is your TTV Alumni code_, seen in the phone's notification), the app's logo and name, how long it is valid (`otp_ttl_minutes`). With iquesters/notifications it is the app message _Sign-in code_ (wording editable by super-admins in Notifications → Templates; always sent; the code never stored in Sent messages); without it, a built-in email. It was a one-line plain-text email.
 - **The Terms and Privacy agreement is on the first step** of unified sign-in, under the email or phone (a required checkbox with the links). It is recorded when the account is made, or when a returning person signs in with a code (e.g. after a new `terms_version`), so nobody meets the separate accept page afterwards. Re-seed (`user-management:seed`) to add it to the forms.
 - **Back to the page that asked for sign-in** (e.g. an event's registration form from its public link) after a unified sign-in or sign-up by code; it always went to the dashboard.
 - **The sign-in page stayed on the next step**: after the email, the code or password step showed and the page reloaded back to the email box. The page now tells the form it shows the result itself.
-- **The verification code is exactly the code sent**: only digits, exactly its length (setting `otp_length`, 6 by default), checked in the form (letters and extra characters can't be typed; spaces in a pasted code are dropped) and on the server (*Enter the 6-digit code we sent you*). Re-seed (`user-management:seed`) to update the form.
+- **The verification code is exactly the code sent**: only digits, exactly its length (setting `otp_length`, 6 by default), checked in the form (letters and extra characters can't be typed; spaces in a pasted code are dropped) and on the server (_Enter the 6-digit code we sent you_). Re-seed (`user-management:seed`) to update the form.
 
 ## [2.2.0] – 2026-11-27
 
 _Also covers 2.0.3 and 2.1.0, which were tagged without their own heading._
 
 ### Fixed (back to where they were going)
+
 - **Signing up returns to the page that needed it** (e.g. an event's registration form opened from its public page), like signing in already did; without one, the dashboard. **Google sign-in** does the same. Test: `RedirectAfterSignUpTest`.
 
 ### Added (terms and privacy)
+
 - **People agree to the Terms and the Privacy policy:** a required checkbox on sign-up (classic and schema forms, with links), and an **accept page** (`/accept-terms`, form schema `accept-terms`) that every signed-in person who hasn't agreed to the current version sees once (Google or OTP sign-up, accounts made by an organisation admin). `EnsureTermsAccepted` is added to the `web` group; it only redirects page loads.
 - Settings: `terms_required` (default on), `terms_version` (default `2026-11-25`). Changing the version asks everyone again. The agreement is kept as user metas `terms_version` and `terms_accepted_at`. The pages are user-interface's (`terms_url` / `privacy_url`, else its own pages).
 - **Setup asks for an optional browser tab icon** (favicon); without one the logo is used.
 
 ### Fixed
+
 - The auth layouts' tab title was "Auth": it is the app's name, with its icon.
 
 ### Added
+
 - **Users table components moved:** the table's list rows use `row_component` (`user.summary`), and the record's `user.details` component is the `user-details` form's view mode component (`modes.view.component`). The seeder moves existing installs' old keys and keeps components an admin chose.
 - **Users table uses record components:** `user.summary` in the list (avatar, name, email) and `user.details` in the right panel (profile details plus the user's **roles as badges**).
   - **Where:** `resources/views/records/user/`, registered by key in `UserManagementServiceProvider` (user-interface `docs/record-components.md`).
@@ -91,6 +106,7 @@ _Also covers 2.0.3 and 2.1.0, which were tagged without their own heading._
 - Profile pictures are served by `/profile-picture/{file}` (no `storage:link` needed).
 
 ### Changed
+
 - **Dashboard cards from other modules:** the dashboard shows every service tagged `dashboard-cards` (`render(?Authenticatable $user): ?string`, null shows nothing), e.g. community's "Apply for membership" card. user-management doesn't depend on those modules.
 - **Merged Track B** (user-management#20): password changes lock the user row and revoke old sessions and tokens; creating an organisation from the dashboard is super-admin only.
 - **Dashboard without an organisation:** only super-admins see the "Create organisation" form; others are told to ask their administrator (the form gave them a 403).
@@ -101,36 +117,44 @@ _Also covers 2.0.3 and 2.1.0, which were tagged without their own heading._
 - Page styles and scripts live in `public/css/profile.css` and `public/js/profile-settings.js`.
 
 ### Fixed
+
 - Settings: leftover forms with hard-coded schema IDs ("Form schema not found"), a missing `initPasswordValidation` script, and a delete form that posted nowhere.
 - Removing a profile picture could fail (empty value) and redirected through a JavaScript timer.
 
 ### Removed
+
 - Unused `ProfileController::updatePicture()` and helpers (no route; referenced a class that does not exist).
 
 ## [2.0.2] – 2026-11-17
 
 ### Security
+
 - **Open redirect after login:** `redirect_url` from the query string, the One Tap form and the session was used without checks, so a crafted link could send a freshly signed-in user to another site. `Support\SafeRedirect` now allows only same-site paths and URLs; it is applied in Google login (redirect, popup, One Tap) and `ContextController::set_redirect_url()`.
 
 ### Fixed
+
 - Google sign-up failed (500) for accounts without a profile picture: an empty avatar was saved as a NULL `logo` meta.
 
 ## [2.0.1] – 2026-11-17
 
 ### Fixed
+
 - `make_email_nullable_on_users_table` used MySQL-only `ALTER TABLE … MODIFY`; it now uses the schema builder, so fresh installs migrate on SQLite (the Laravel default) and PostgreSQL.
 - `users.uid` is filled with a ULID for users created outside the package (Laravel's stock seeder/factory, tinker, other packages), including seeders that run without model events.
 
 ## [2.0.0] – 2026-11-17
 
 ### Settings engine
+
 - Validation rules for auth settings (`auth_form_type`, `signin_flow`, `signin_identifier`) and WhatsApp OTP limits; `organisation_needed` is a boolean.
 - Setup saves name/logo/description through the validated settings; the setup check reads the stored app name (no more seeded-default workaround).
 
 ### Housekeeping
+
 - Removed commented-out code (incl. a dead `download()` method) and emoji from log messages; added Pint/Larastan, test CI, `.gitattributes`, `SECURITY.md`, `CONTRIBUTING.md`, `UPGRADE.md` and composer metadata.
 
 ### Breaking
+
 - Requires PHP 8.3, Laravel 12/13 and spatie/laravel-permission 8; google/apiclient replaced.
 - `config/user-management.php` and its `.env` keys removed; all settings come from the DB conf (`UserManagementConf`).
   See [docs/developer/configuration.md](docs/developer/configuration.md).
@@ -138,6 +162,7 @@ _Also covers 2.0.3 and 2.1.0, which were tagged without their own heading._
 - Depends on iquesters/user-interface.
 
 ### Added
+
 - `auth_form_type` setting (`classic` default, `schema`, `both`) for the login, register, forgot/reset password and setup pages.
   Schema forms support reCAPTCHA and show social login.
 - First-run setup gate: login and registration are blocked until setup is submitted; `/setup` locks afterwards.
@@ -146,10 +171,12 @@ _Also covers 2.0.3 and 2.1.0, which were tagged without their own heading._
 - Testbench test suite.
 
 ### Changed
+
 - Assets served statically when published.
 - Logging uses foundation's `Loggable`.
 
 ### Changed
+
 - `Support\Assets` extends foundation's `ModuleAssets` (shared asset route/URL logic).
 - `UserManagementServiceProvider` (440 → ~90 lines) extends foundation's `BaseServiceProvider`, configured by
   `Package\UserManagementPackageInfo`. Asset route/URLs moved to `Support\Assets`, install steps to `Install\InstallSteps`.
@@ -159,17 +186,21 @@ _Also covers 2.0.3 and 2.1.0, which were tagged without their own heading._
 - Registration errors show a clear message (cause appended only with `APP_DEBUG`); form errors appear as toasts.
 
 ### Removed
+
 - Unused `api_conf` setting (module APIs are declared in composer.json now; this module has no JSON API).
 - Empty `routes/api.php`, the fallback Spatie publish path that never ran, a duplicate user-interface conf
   registration, and the logging-only `EmailOtpSender` singleton binding.
 
 ### Security
+
 - Registration no longer returns the raw exception (SQL incl. password hash) or the submitted password in its JSON.
 
 ### Docs
+
 - README install steps now cover the required `App\Models\User` changes (`uid` fillable, `HasUserManagement`).
 
 ### Fixed
+
 - Fresh installs skipped first-run setup: `user-interface:seed` stores the default `APP_NAME` ("Iquesters"), which
   `SetupState` took as "setup submitted". The seeded default no longer counts.
 - Setup cleared the wrong conf cache key, so the saved app name/logo/description stayed cached; it now calls `clearCache()` on the user-interface conf.
@@ -179,9 +210,11 @@ _Also covers 2.0.3 and 2.1.0, which were tagged without their own heading._
 - Database: `user_metas` LONGTEXT and unique keys, timestamped migrations.
 
 ### Removed
+
 - Dead Google → Socialite config mapping (read keys that were never set).
 
 ### Security
+
 - Admin role required on `/admin` routes; SRI on CDN assets.
 - Stored web API token is encrypted.
 - Path traversal in `/vendor/usermanagement/{path}`.

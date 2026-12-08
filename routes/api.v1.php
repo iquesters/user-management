@@ -32,6 +32,7 @@ Route::prefix('auth')->name('auth.')->group(function () {
     Route::middleware('auth:sanctum')->group(function () {
         Route::get('me', [AppAuthController::class, 'me'])->name('me');
         Route::patch('me', [AppAuthController::class, 'updateMe'])->name('me.update');
+        Route::get('settings', [AppAuthController::class, 'settings'])->name('settings');
         Route::delete('me', [AppAuthController::class, 'destroy'])->name('me.destroy');
         Route::post('logout', [AppAuthController::class, 'logout'])->name('logout');
         Route::get('devices', [AppAuthController::class, 'devices'])->name('devices');
