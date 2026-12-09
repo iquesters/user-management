@@ -7,12 +7,12 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Iquesters\Foundation\Support\UserModel;
 use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\Organisation\Models\Organisation;
 use Spatie\Permission\Models\Role;
+use Iquesters\Foundation\Support\Uid;
 
 class UserController extends Controller
 {
@@ -77,7 +77,7 @@ class UserController extends Controller
             $phone = $request->country_code.$mobile;
 
             $user = UserModel::query()->create([
-                'uid' => Str::ulid(),
+                'uid' => Uid::make(),
                 'name' => $validated['name'],
                 'email' => $validated['email'],
                 'password' => Hash::make($validated['password']),

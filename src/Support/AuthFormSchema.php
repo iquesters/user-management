@@ -8,6 +8,7 @@ use Illuminate\Validation\Rules\Password;
 use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\UserInterface\Support\DynamicFormSchema;
+use Iquesters\Foundation\Support\Uid;
 
 /**
  * Bridges this package's auth forms to iquesters/user-interface's FormSchema
@@ -112,7 +113,7 @@ class AuthFormSchema
         DB::table('form_schemas')->updateOrInsert(
             ['slug' => self::REGISTRATION_DETAILS],
             [
-                'uid' => $existing->uid ?? (string) \Illuminate\Support\Str::ulid(),
+                'uid' => $existing->uid ?? Uid::make(),
                 'name' => 'Unified Sign-in — Sign-up details',
                 'description' => 'A new account\'s sign-up fields (from the registration_fields settings), sent with the code',
                 'schema' => $schema,

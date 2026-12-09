@@ -10,6 +10,7 @@ use Iquesters\UserManagement\Models\OtpAttempt;
 use Iquesters\UserManagement\Services\RegistrationFieldService;
 use Iquesters\UserManagement\Support\AuthFormSchema;
 use Iquesters\UserManagement\Tests\TestCase;
+use Iquesters\Foundation\Support\Uid;
 
 /**
  * Every auth form is a form schema (2.7): the schemas exist, the pages render them by
@@ -114,7 +115,7 @@ class AuthFormSchemasTest extends TestCase
     public function test_confirm_password_resend_verification_and_sign_out_answer_the_form_with_json(): void
     {
         $user = UserModel::query()->create([
-            'uid' => (string) \Illuminate\Support\Str::ulid(), 'name' => 'Ira', 'email' => 'ira@example.test',
+            'uid' => Uid::make(), 'name' => 'Ira', 'email' => 'ira@example.test',
             'password' => Hash::make('secret-pass-1'), 'status' => 'active',
         ]);
         $this->actingAs($user);

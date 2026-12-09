@@ -5,11 +5,11 @@ namespace Iquesters\UserManagement\Database\Seeders;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
-use Illuminate\Support\Str;
 use Iquesters\Foundation\Database\Seeders\BaseSeeder;
 use Iquesters\Foundation\Http\Middleware\EnsureAdmin;
 use Iquesters\Foundation\Models\Module;
 use Spatie\Permission\Models\Role;
+use Iquesters\Foundation\Support\Uid;
 
 /**
  * Seeder for the User Management module
@@ -386,7 +386,7 @@ class UserManagementSeeder extends BaseSeeder
         DB::table('form_schemas')->updateOrInsert(
             ['slug' => 'login-with-password'],
             [
-                'uid' => $existing->uid ?? (string) Str::ulid(),
+                'uid' => $existing->uid ?? Uid::make(),
                 'name' => 'Login',
                 'description' => 'Classic email/password login form',
                 'schema' => json_encode([
@@ -1436,7 +1436,7 @@ class UserManagementSeeder extends BaseSeeder
         DB::table('form_schemas')->updateOrInsert(
             ['slug' => $slug],
             [
-                'uid' => $existing->uid ?? (string) Str::ulid(),
+                'uid' => $existing->uid ?? Uid::make(),
                 'name' => $name,
                 'description' => $description,
                 'schema' => json_encode($schema, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),

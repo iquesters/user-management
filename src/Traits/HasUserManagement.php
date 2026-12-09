@@ -8,6 +8,7 @@ use Illuminate\Support\Str;
 use Iquesters\UserManagement\Models\UserMeta;
 use Laravel\Sanctum\HasApiTokens;
 use Spatie\Permission\Traits\HasRoles;
+use Iquesters\Foundation\Support\Uid;
 
 trait HasUserManagement
 {
@@ -60,7 +61,7 @@ trait HasUserManagement
     public function initializeHasUserManagement(): void
     {
         if (! array_key_exists('uid', $this->attributes)) {
-            $this->attributes['uid'] = (string) Str::ulid();
+            $this->attributes['uid'] = Uid::make();
         }
     }
 
