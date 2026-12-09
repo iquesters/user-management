@@ -33,6 +33,10 @@ class LoginHelper extends BaseAuthHelper
             // Update login timestamps and device info
             self::update_login_info($user);
 
+            // Waiting to be deleted: signing in on the website doesn't keep it (every page shows
+            // "Keep my account", EnsureAccountKept); they are emailed that someone signed in.
+            \Iquesters\UserManagement\Support\AccountDeletion::onSignIn($user, gate: true);
+
             static::logDebug('User logged in successfully: '.$user->email);
 
             return true;

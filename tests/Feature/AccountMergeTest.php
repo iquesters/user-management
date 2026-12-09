@@ -1,0 +1,210 @@
+<?php
+
+namespace Iquesters\UserManagement\Tests\Feature;
+
+use Illuminate\Support\Facades\Hash;
+use Iquesters\Foundation\Support\AccountLifecycle;
+use Iquesters\UserManagement\Database\Seeders\UserManagementSeeder;
+use Iquesters\UserManagement\Models\OtpAttempt;
+use Iquesters\UserManagement\Models\UserMeta;
+use Iquesters\UserManagement\Support\AccountMerge;
+use Iquesters\UserManagement\Support\SetupState;
+use Iquesters\UserManagement\Tests\Fixtures\User;
+use Iquesters\UserManagement\Tests\TestCase;
+
+/**
+ * Adding or changing the email or mobile, and combining two accounts, like Wiimo: a code
+ * first; another account's only said after it; combining moves everything into this account.
+ */
+class AccountMergeTest extends TestCase
+{
+    private const API = '/api/user-management/v1/auth';
+
+    protected function defineEnvironment($app): void
+    {
+        parent::defineEnvironment($app);
+        $app['config']->set('mail.default', 'array');
+        $app['config']->set('mail.from', ['address' => 'noreply@example.test', 'name' => 'Mailer']);
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        SetupState::markConfigured();
+        \Spatie\Permission\Models\Role::findOrCreate('user', 'web');
+        app(\Illuminate\Contracts\Bus\Dispatcher::class)->withoutDispatchingAfterResponses();
+    }
+
+    protected function tearDown(): void
+    {
+        AccountLifecycle::mover('test-records', fn () => []);
+        parent::tearDown();
+    }
+
+    /** The code just sent to this address, set to a known one (codes are stored hashed). */
+    private function knownCode(string $email, string $code = '482913'): string
+    {
+        OtpAttempt::query()->where('identifier_value', $email)->where('status', 'active')->update(['code_hash' => Hash::make($code)]);
+
+        return $code;
+    }
+
+    private function sentSubjects(): array
+    {
+        return array_map(fn ($m) => $m->getOriginalMessage()->getSubject(), iterator_to_array(app('mailer')->getSymfonyTransport()->messages()));
+    }
+
+    /** Signed up with a mobile number only (no email yet). */
+    private function mobileOnly(string $phone = '+919800000001'): User
+    {
+        return $this->makeUser('user', ['name' => 'Asha Roy', 'email' => null, 'email_verified_at' => null, 'phone' => $phone, 'phone_verified_at' => now()]);
+    }
+
+    public function test_a_free_email_is_added_once_its_code_is_typed(): void
+    {
+        $user = $this->mobileOnly();
+        $token = $user->createToken('app:x#Phone', ['app'])->plainTextToken;
+
+        $this->withToken($token)->postJson(self::API.'/me/contact/code', ['identifier' => 'Asha@Example.test'])->assertOk()
+            ->assertJsonPath('response_schema.data.identifier_type', 'email')
+            ->assertJsonPath('response_schema.data.delivery_channel', 'email');
+        $this->assertNull($user->fresh()->email, 'nothing changes before the code');
+
+        $this->withToken($token)->postJson(self::API.'/me/contact/verify', ['identifier' => 'asha@example.test', 'code' => '000000'])
+            ->assertStatus(422)->assertJsonValidationErrors('code', 'response_schema.errors');
+        $this->withToken($token)->postJson(self::API.'/me/contact/verify', ['identifier' => 'asha@example.test', 'code' => $this->knownCode('asha@example.test')])->assertOk()
+            ->assertJsonPath('response_schema.data.status', 'saved')
+            ->assertJsonPath('response_schema.data.can_merge', false)
+            ->assertJsonPath('response_schema.data.user.email', 'asha@example.test');
+        $this->assertNotNull($user->fresh()->email_verified_at);
+
+        // Its own again: refused before any code is sent.
+        $this->withToken($token)->postJson(self::API.'/me/contact/code', ['identifier' => 'asha@example.test'])
+            ->assertStatus(422)->assertJsonValidationErrors('identifier', 'response_schema.errors');
+    }
+
+    public function test_another_accounts_email_is_combined_into_this_one_after_the_code_and_the_box(): void
+    {
+        $keep = $this->mobileOnly();
+        $other = $this->makeUser('organiser', ['name' => 'Asha R', 'email' => 'old@example.test']);
+        $other->setMeta('google_id', 'g-123');
+        $otherToken = $other->createToken('app:y#Tablet', ['app'])->plainTextToken;
+        $token = $keep->createToken('app:x#Phone', ['app'])->plainTextToken;
+        $moved = [];
+        AccountLifecycle::mover('test-records', function (int $from, int $to) use (&$moved) {
+            $moved[] = [$from, $to];
+
+            return ['Both accounts were registered for Alumni Meet: both registrations are kept.'];
+        });
+
+        // A code goes to any address: whether it has an account is only said after the code.
+        $this->withToken($token)->postJson(self::API.'/me/contact/code', ['identifier' => 'old@example.test'])->assertOk();
+        $verified = $this->withToken($token)->postJson(self::API.'/me/contact/verify', ['identifier' => 'old@example.test', 'code' => $this->knownCode('old@example.test')])->assertOk()
+            ->assertJsonPath('response_schema.data.status', 'other_account')
+            ->assertJsonPath('response_schema.data.can_merge', true)
+            ->assertJsonPath('response_schema.data.refusals', []);
+        $this->assertNotSame('old@example.test', $verified->json('response_schema.data.other.email'), 'shown masked');
+        $mergeToken = $verified->json('response_schema.data.merge_token');
+        $this->assertNull($keep->fresh()->email, 'nothing changes before they agree');
+
+        $this->withToken($token)->postJson(self::API.'/me/merge', ['merge_token' => $mergeToken])
+            ->assertStatus(422)->assertJsonValidationErrors('accept_terms', 'response_schema.errors');
+        $this->withToken($token)->postJson(self::API.'/me/merge', ['merge_token' => 'not-it', 'accept_terms' => true])
+            ->assertStatus(422)->assertJsonValidationErrors('merge_token', 'response_schema.errors');
+
+        $this->withToken($token)->postJson(self::API.'/me/merge', ['merge_token' => $mergeToken, 'accept_terms' => true])->assertOk()
+            ->assertJsonPath('response_schema.data.notes.0', 'Both accounts were registered for Alumni Meet: both registrations are kept.')
+            ->assertJsonPath('response_schema.data.user.email', 'old@example.test');
+
+        // This account: both sign-in details, the other's role and Google link, its things.
+        $keep = $keep->fresh();
+        $this->assertSame('old@example.test', $keep->email);
+        $this->assertSame('+919800000001', $keep->phone);
+        $this->assertTrue($keep->hasRole('organiser'));
+        $this->assertSame('g-123', UserMeta::query()->where('ref_parent', $keep->id)->where('meta_key', 'google_id')->value('meta_value'));
+        $this->assertSame([[(int) $other->id, (int) $keep->id]], $moved);
+
+        // The other: stopped, signed out, nothing to sign in with.
+        $other = $other->fresh();
+        $this->assertSame(AccountMerge::STATUS_MERGED, $other->status);
+        $this->assertNull($other->email);
+        $this->assertSame(0, $other->tokens()->count());
+        $this->assertSame((string) $keep->uid, $other->getMeta('merged_into'));
+        $this->app['auth']->forgetGuards();
+        $this->withToken($otherToken)->getJson(self::API.'/me')->assertUnauthorized();
+        $this->assertNotEmpty(array_filter($this->sentSubjects(), fn ($s) => str_ends_with($s, 'accounts were combined')));
+
+        // The offer is used up.
+        $this->withToken($token)->postJson(self::API.'/me/merge', ['merge_token' => $mergeToken, 'accept_terms' => true])
+            ->assertStatus(422)->assertJsonValidationErrors('merge_token', 'response_schema.errors');
+    }
+
+    public function test_combining_is_refused_when_something_would_be_lost(): void
+    {
+        $keep = $this->makeUser('user', ['email' => 'keep@example.test', 'phone' => '+919800000001']);
+        $token = $keep->createToken('app:x#Phone', ['app'])->plainTextToken;
+
+        // Two different mobile numbers: one would be lost.
+        $this->makeUser('user', ['email' => 'two@example.test', 'phone' => '+919800000002']);
+        $this->withToken($token)->postJson(self::API.'/me/contact/code', ['identifier' => 'two@example.test'])->assertOk();
+        $this->withToken($token)->postJson(self::API.'/me/contact/verify', ['identifier' => 'two@example.test', 'code' => $this->knownCode('two@example.test')])->assertOk()
+            ->assertJsonPath('response_schema.data.status', 'other_account')
+            ->assertJsonPath('response_schema.data.can_merge', false)
+            ->assertJsonPath('response_schema.data.merge_token', null)
+            ->assertJsonPath('response_schema.data.refusals.0', 'The two accounts have different mobile numbers, so they can\'t be combined here.');
+
+        // A super admin's account.
+        $admin = $this->makeUser('super-admin', ['email' => 'admin@example.test']);
+        $this->assertContains('Accounts of super admins can\'t be combined here. Please contact support.', AccountMerge::refusals($keep, $admin, 'email'));
+
+        // Different Google accounts.
+        $keep->setMeta('google_id', 'g-1');
+        $google = $this->makeUser('user', ['email' => 'g2@example.test']);
+        $google->setMeta('google_id', 'g-2');
+        $this->assertContains('The two accounts are linked to different Google accounts, so they can\'t be combined here.', AccountMerge::refusals($keep, $google, 'phone'));
+
+        // A Google account's email changes in Google: refused before a code is sent.
+        $this->withToken($token)->postJson(self::API.'/me/contact/code', ['identifier' => 'new@example.test'])
+            ->assertStatus(422)
+            ->assertJsonPath('response_schema.errors.identifier.0', 'Your email comes from your Google account, so it can\'t be changed here.');
+
+        $this->assertSame('keep@example.test', $keep->fresh()->email);
+    }
+
+    public function test_settings_on_the_website_adds_or_combines_with_form_schemas(): void
+    {
+        $this->seed(UserManagementSeeder::class);
+        $keep = $this->mobileOnly();
+        $this->makeUser('user', ['email' => 'old@example.test']);
+        $this->actingAs($keep);
+
+        $this->get('/settings?tab=contact')->assertOk()
+            ->assertSee('Sign-in details')
+            ->assertSee('+919800000001')
+            ->assertSee('id="account-contact"', false);
+
+        // Not started: the steps go back to Settings.
+        $this->get('/settings/contact/verify')->assertRedirect(route('settings', ['tab' => 'contact']));
+
+        $this->postJson('/settings/contact/code', ['identifier' => 'old@example.test'])->assertOk()
+            ->assertJsonPath('redirect_url', route('settings.contact.verify'));
+        $this->get('/settings/contact/verify')->assertOk()
+            ->assertSee('Enter the code we sent to')
+            ->assertSee('id="account-contact-verify"', false);
+
+        $this->postJson('/settings/contact/verify', ['code' => '000000'])->assertStatus(422)->assertJsonValidationErrors('code');
+        $this->postJson('/settings/contact/verify', ['code' => $this->knownCode('old@example.test')])->assertOk()
+            ->assertJsonPath('redirect_url', route('settings.contact.merge'));
+        $this->get('/settings/contact/merge')->assertOk()
+            ->assertSee('Combine your accounts?')
+            ->assertSee('id="account-merge"', false)
+            ->assertSee('No, keep them separate');
+
+        $this->postJson('/settings/contact/merge', [])->assertStatus(422)->assertJsonValidationErrors('accept_terms');
+        $this->postJson('/settings/contact/merge', ['accept_terms' => '1'])->assertOk()
+            ->assertJsonPath('redirect_url', route('settings', ['tab' => 'contact']));
+
+        $this->assertSame('old@example.test', $keep->fresh()->email);
+        $this->get('/settings/contact/merge')->assertRedirect(route('settings', ['tab' => 'contact']));
+    }
+}

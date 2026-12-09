@@ -42,15 +42,17 @@ class ProfilePagesTest extends TestCase
             ->assertSee('id="user-delete-account"', false);
     }
 
-    public function test_users_without_a_password_get_the_set_password_and_email_confirm_forms(): void
+    public function test_users_without_a_password_get_the_set_password_form_and_the_same_delete_form(): void
     {
         $user = $this->makeUser('user');
         $user->setMeta('password_generated', '1');
         $this->actingAs($user);
 
+        // Deleting needs only the tick box now (a countdown that can be stopped), password or not.
         $this->get('/settings')->assertOk()
             ->assertSee('id="user-password-set"', false)
-            ->assertSee('id="user-delete-account-email"', false);
+            ->assertSee('id="user-delete-account"', false)
+            ->assertSee('This starts a 30-day countdown', false);
     }
 
     public function test_seeded_schemas_load_theme_options_from_master_data(): void
@@ -196,22 +198,26 @@ class ProfilePagesTest extends TestCase
         $this->assertTrue($google->fresh()->hasUsablePassword());
     }
 
-    public function test_delete_account_needs_confirmation_and_keeps_the_last_super_admin(): void
+    public function test_delete_account_needs_the_tick_box_starts_the_countdown_and_keeps_the_last_super_admin(): void
     {
         $admin = $this->userWithPassword('super-admin');
         $this->actingAs($admin);
 
         // Sent by the schema form as POST + _method=DELETE.
-        $this->postJson('/profile', ['_method' => 'DELETE', 'password' => 'wrong'])->assertStatus(422);
-        $this->postJson('/profile', ['_method' => 'DELETE', 'password' => 'Secret-Passw0rd!'])
+        $this->postJson('/profile', ['_method' => 'DELETE'])->assertStatus(422)->assertJsonValidationErrors('accept_terms');
+        $this->postJson('/profile', ['_method' => 'DELETE', 'accept_terms' => '1'])
             ->assertStatus(422)->assertJsonPath('message', fn ($m) => str_contains($m, 'only super admin'));
-        $this->assertNotNull($admin->fresh());
+        $this->assertNull($admin->fresh()->deletion_requested_at);
 
+        // Not deleted now: it waits, and they are signed out.
         $user = $this->userWithPassword();
         $this->actingAs($user);
-        $this->postJson('/profile', ['_method' => 'DELETE', 'password' => 'Secret-Passw0rd!'])
-            ->assertOk()->assertJson(['success' => true, 'redirect_url' => '/']);
-        $this->assertNull($user->fresh());
+        $this->postJson('/profile', ['_method' => 'DELETE', 'accept_terms' => '1'])
+            ->assertOk()->assertJson(['success' => true, 'redirect_url' => '/'])
+            ->assertJsonPath('message', fn ($m) => str_starts_with($m, 'Deletion scheduled.'));
+        $this->assertNotNull($user->fresh());
+        $this->assertNotNull($user->fresh()->deletion_requested_at);
+        $this->assertGuest();
     }
 
     public function test_profile_picture_upload_serve_and_remove(): void

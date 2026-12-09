@@ -36,17 +36,19 @@ The same accounts, codes and rules as the website's sign-in, without a browser s
    ```json
    {"identifier": "pritam@example.com", "code": "482913",
     "device_name": "Pixel 7", "device_id": "<a stable id of this install>",
-    "accept_terms": true, "name": "Pritam Bag", "fields": {}}
+    "accept_terms": true, "name": "Pritam Bag", "fields": {}, "deletion_gate": true}
    ```
    - `device_id`: the same id signing in again replaces this device's old token (one token per device).
+   - `deletion_gate`: send `true` when the app shows the "Keep my account" screen (see [Deleting the account](#deleting-the-account)). Without it, signing in to an account waiting to be deleted stops the deletion.
    - New account: `accept_terms` is needed when Terms are required; `name` is optional. Without it the name is guessed from the email or phone and **not** treated as the person's own (forms leave *Name* empty).
 
    `response_schema.data`:
 
    ```json
-   {"token": "12|abc…", "token_type": "Bearer", "created": true,
+   {"token": "12|abc…", "token_type": "Bearer", "created": true, "deletion_cancelled": false,
     "user": {"uid": "…", "name": "Pritam", "own_name": null, "email": "…", "email_verified": true,
-             "phone": null, "phone_verified": false, "name_confirmed": false, "terms_accepted": true}}
+             "phone": null, "phone_verified": false, "name_confirmed": false, "terms_accepted": true,
+             "deletion_pending": false, "delete_after": null}}
    ```
    `201` when the account was just made, `200` when signing in. A wrong or expired code: `422` with `response_schema.errors.code`.
 
@@ -69,9 +71,38 @@ The account with that Google email, made on first sign-in (`accept_terms` needed
 | `POST logout` | Signs this device out (its token is removed) |
 | `GET devices` | `response_schema.data.devices`: `id`, `name`, `last_used_at`, `signed_in_at`, `this_device` |
 | `DELETE devices/{id}` | Signs that device out (e.g. a lost phone) |
-| `DELETE me` with `{"confirm": true}` | Deletes the account (app stores require it in the app); refused for the last super admin |
+| `GET me/deletion` | Before "Delete your account?": `days`, `can_delete`, `blockers` (what to settle first) |
+| `DELETE me` with `{"accept_terms": true}` | Starts the countdown to delete the account (app stores require it in the app); see below |
+| `POST me/cancel-deletion` with `{"accept_terms": true}` | "Keep my account" |
+| `POST me/contact/code` with `{"identifier": "…"}` | Add or change the email or mobile: a code to it; see [Email, mobile and combining accounts](#email-mobile-and-combining-accounts) |
+| `POST me/contact/verify` with `{"identifier": "…", "code": "…"}` | Saved, or another account's: a combine offer |
+| `POST me/merge` with `{"merge_token": "…", "accept_terms": true}` | Combine that account into this one |
 
 No token or a removed one: `401`.
+
+## Deleting the account
+
+Like Wiimo: a countdown that can be stopped (`Support\AccountDeletion`).
+
+1. Before the confirm sheet, `GET me/deletion` → `{days, can_delete, blockers, deletion_pending, delete_after}`. `blockers` are sentences for the person ("Your paid registration for "Reunion Dinner" on 3 Jan 2027. Cancel it first, or wait until the event is over."): the only super admin, the only admin of an organisation, an upcoming paid registration, a payment being checked. Show them instead of the confirm button.
+2. The sheet (Wiimo's wording): "Delete your account?", "This starts a {days}-day countdown, and you can cancel any time before it ends.", the three points (logged out of every device right away; after {days} days deleted for good; sign in again before then and choose Keep my account to stop it), the Terms tick box, **Delete account**.
+3. `DELETE me` with `{"accept_terms": true}` (older apps send `confirm`) → `{delete_after, days}`, message "Deletion scheduled. Sign in within 30 days and choose Keep my account to cancel." Every token of the person is removed, this one too: sign out locally and show the message. Something unsettled: `422` with `response_schema.errors.account` (the blockers). Asking again keeps the first date. An email gives the date.
+4. Signing in while it waits (with `deletion_gate: true`): the sign-in answer and `GET me` say `user.deletion_pending: true` and `user.delete_after` (ISO 8601). Show only the gate, also after the app restarts: warning icon, "Your account is scheduled for deletion", "Your account will be deleted for good on {date}. Do you want to keep it?", the Terms tick box, **Keep my account** (off until ticked), **Log out**, "If you log out, the deletion goes ahead on the date above." An email tells the person someone signed in.
+5. **Keep my account**: `POST me/cancel-deletion` with `{"accept_terms": true}` (`422` without it; fine when nothing is waiting) → `{cancelled, user}`; toast "Welcome back. Your account deletion has been cancelled." An email says so.
+
+When the wait is over (`account_deletion_days`, 30 by default) the daily `user-management:delete-accounts` wipes the account: name "Deleted user", no email, mobile, password, devices, roles or settings; each module blanks its own rows (foundation `AccountLifecycle`) and keeps them (payments, orders, registrations). The website has the same flow: Settings → Delete account, and `/account/keep` instead of every page while it waits; `/delete-account` is a public page saying how (for the app stores).
+
+## Email, mobile and combining accounts
+
+Like Wiimo (`Support\AccountMerge`): an email or mobile is added or changed only with a code, and a person who ended up with two accounts (one by email, one by mobile) can combine them. The website has the same steps in Settings → Sign-in details.
+
+1. `POST me/contact/code` with `{"identifier": "new@example.com"}` (or a mobile, with `country_dial_code` if it has no `+`) → `{identifier_type, delivery_channel, masked_identifier, cooldown_seconds}`. Refused (`422`, `errors.identifier`) when it is not an email or a mobile, is already this account's, or is a new email for an account that signs in with Google ("Your email comes from your Google account, so it can't be changed here."). A code goes to any address: whether it has an account is not said yet, so this can't be used to look people up.
+2. `POST me/contact/verify` with `{"identifier": "…", "code": "…"}` → `status`:
+   - `saved`: it was free and is now this account's (verified), in place of the old one. `user` is the updated person.
+   - `other_account`: it belongs to another account (said only now that the code proved it is theirs). `other` is that account, masked (`email`, `phone`, `since`). `can_merge` and `merge_token` (15 minutes) when they can be combined; otherwise `refusals` (sentences): a super admin's account, one waiting to be deleted, different Google accounts, two different mobile numbers (when an email was proved) or emails (when a mobile was proved), a Google account's email.
+   A wrong code: `422`, `errors.code`.
+3. The sheet (Wiimo's wording): "Combine your accounts?", the other account, "Registrations, payments, memberships and roles from both accounts end up in this one. The other account is removed. This cannot be undone.", the tick box ("I understand my two accounts will be combined for good, and I agree to the Terms and conditions and the Privacy policy"), **Combine accounts**, "No, keep them separate".
+4. `POST me/merge` with `{"merge_token": "…", "accept_terms": true}` → `{notes, user}`. This account is kept; the other one's registrations, orders, payments, memberships, roles and Google link move here (each module's mover, foundation `AccountLifecycle`), with its email or mobile when this one has none. The other account stops (status `merged`, signed out everywhere, nothing to sign in with). `notes` are for the person, e.g. both accounts were registered for one event (both registrations are kept and the organiser sees a note on each). An email confirms it. An expired or used token: `422`, `errors.merge_token`.
 
 ## Store review
 

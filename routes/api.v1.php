@@ -36,7 +36,16 @@ Route::prefix('auth')->name('auth.')->group(function () {
         Route::get('me', [AppAuthController::class, 'me'])->name('me');
         Route::patch('me', [AppAuthController::class, 'updateMe'])->name('me.update');
         Route::get('settings', [AppAuthController::class, 'settings'])->name('settings');
+        // Deleting the account (Support\AccountDeletion): what is in the way, ask, keep it.
+        Route::get('me/deletion', [AppAuthController::class, 'deletion'])->name('me.deletion');
         Route::delete('me', [AppAuthController::class, 'destroy'])->name('me.destroy');
+        Route::post('me/cancel-deletion', [AppAuthController::class, 'cancelDeletion'])->name('me.cancel-deletion');
+        // Add or change my email or mobile (a code proves it); another account's: combine (Support\AccountMerge).
+        Route::middleware('throttle:10,1')->group(function () {
+            Route::post('me/contact/code', [AppAuthController::class, 'contactCode'])->name('me.contact.code');
+            Route::post('me/contact/verify', [AppAuthController::class, 'contactVerify'])->name('me.contact.verify');
+        });
+        Route::post('me/merge', [AppAuthController::class, 'merge'])->name('me.merge');
         Route::post('logout', [AppAuthController::class, 'logout'])->name('logout');
         Route::get('devices', [AppAuthController::class, 'devices'])->name('devices');
         Route::delete('devices/{id}', [AppAuthController::class, 'forgetDevice'])->whereNumber('id')->name('devices.forget');

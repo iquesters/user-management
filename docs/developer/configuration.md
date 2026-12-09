@@ -32,6 +32,7 @@ There is no `config/user-management.php` and no `.env` keys; the DB is the only 
 | `social_login.*` | `$SOCIAL_LOGIN~…` | disabled | See [social-login-configuration.md](social-login-configuration.md) |
 | `whatsapp_login.*` | `$WHATSAPP_LOGIN~…` | disabled | WhatsApp OTP login |
 | `registration_fields.*` | `$REGISTRATION_FIELDS~…` | none | Extra fields collected at registration |
+| `account_deletion_days` | `ACCOUNT_DELETION_DAYS` | `30` | Deleting an account waits this many days (1–365) before it is wiped; signing in and choosing Keep my account stops it ([app-sign-in-api.md](app-sign-in-api.md#deleting-the-account)) |
 
 ## Auth form type
 
@@ -58,6 +59,9 @@ Every auth form is a form schema, seeded by `php artisan user-management:seed`:
 | Confirm password | `password-confirm-form` |
 | Verify email | `verification-send-form`, `logout-form` |
 | Accept terms | `accept-terms`, `logout-form` |
+| Delete account (Settings) | `user-delete-account` (`user-delete-account-email`: the same, deprecated) |
+| Keep my account | `account-keep`, `logout-form` |
+| Settings → Sign-in details (add or change email or mobile, combine accounts) | `account-contact`, `account-contact-verify`, `account-merge` |
 | Unified sign-in | `unified-identify-email`, `unified-identify-phone`, `unified-verify-otp`, `unified-login-with-password`, `unified-register-details` |
 
 `unified-register-details` (a new account's sign-up fields) is built from the `registration_fields`

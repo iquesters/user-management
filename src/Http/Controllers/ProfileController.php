@@ -17,9 +17,9 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 use Iquesters\Foundation\Models\MasterData;
-use Iquesters\Foundation\Support\UserModel;
 use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Models\UserMeta;
+use Iquesters\UserManagement\Support\AccountDeletion;
 
 class ProfileController extends Controller
 {
@@ -56,6 +56,18 @@ class ProfileController extends Controller
             'user' => $user,
             'profileData' => $this->profileData($user),
             'hasPassword' => $user->hasUsablePassword(),
+            // Delete account: the wait, and what has to be settled first (nothing: it can be).
+            'deletionDays' => AccountDeletion::days(),
+            'deletionBlockers' => AccountDeletion::blockers($user),
+            // Sign-in details: what they sign in with now (changed only with a code, Support\AccountMerge).
+            'signIn' => [
+                'email' => $user->email,
+                'email_verified' => (bool) $user->email_verified_at,
+                'phone' => $user->phone,
+                'phone_verified' => (bool) $user->phone_verified_at,
+                'google' => \Iquesters\UserManagement\Models\UserMeta::query()
+                    ->where('ref_parent', $user->getKey())->where('meta_key', 'google_id')->exists(),
+            ],
         ]);
     }
 
@@ -181,46 +193,38 @@ class ProfileController extends Controller
     }
 
     /**
-     * Delete the signed-in user's account. Users without a password (Google or
-     * OTP sign-in) confirm with their email address instead.
+     * Delete my account (Settings → Delete account, form schema "user-delete-account"):
+     * the Terms box ticked, nothing unsettled, then it waits (AccountDeletion: signed out
+     * everywhere now, deleted for good after account_deletion_days; signing in and choosing
+     * "Keep my account" stops it).
      */
     public function destroy(Request $request): RedirectResponse|JsonResponse
     {
         $user = $request->user();
+        $request->validateWithBag('userDeletion', ['accept_terms' => ['accepted']], ['accept_terms.accepted' => 'Please tick the box to confirm.']);
 
-        $request->validateWithBag('userDeletion', $user->hasUsablePassword()
-            ? ['password' => ['required', 'current_password']]
-            : ['confirm_email' => ['required', Rule::in([$user->email])]],
-            ['confirm_email.in' => 'Type your email address exactly to confirm.']);
-
-        if ($this->isLastSuperAdmin($user)) {
-            $message = 'You are the only super admin. Make another user super admin before deleting your account.';
+        if ($blockers = AccountDeletion::blockers($user)) {
+            $message = 'Your account can\'t be deleted yet. '.implode(' ', $blockers);
 
             return $request->wantsJson()
-                ? response()->json(['success' => false, 'message' => $message], 422)
+                ? response()->json(['success' => false, 'message' => $message, 'errors' => ['accept_terms' => $blockers]], 422)
                 : Redirect::route('settings', ['tab' => 'delete'])->with('error', $message);
         }
 
-        static::logInfo('User deleted their account', ['user_id' => $user->id]);
+        AccountDeletion::request($user);
+        static::logInfo('User asked to delete their account', ['user_id' => $user->id]);
 
         Auth::logout();
-        $user->delete();
-
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
+        $days = AccountDeletion::days();
+        $message = "Deletion scheduled. Sign in within {$days} days and choose Keep my account to cancel.";
+        $request->session()->flash('success', $message);
+
         return $request->wantsJson()
-            ? response()->json(['success' => true, 'message' => 'Your account has been deleted.', 'redirect_url' => '/'])
+            ? response()->json(['success' => true, 'message' => $message, 'redirect_url' => '/'])
             : Redirect::to('/');
-    }
-
-    private function isLastSuperAdmin($user): bool
-    {
-        if (! method_exists($user, 'hasRole') || ! $user->hasRole('super-admin')) {
-            return false;
-        }
-
-        return UserModel::query()->role('super-admin')->count() <= 1;
     }
 
     /** Selectable themes (master data children of "theme"). */

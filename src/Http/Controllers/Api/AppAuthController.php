@@ -10,12 +10,13 @@ use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\ConfProvider;
-use Iquesters\Foundation\Support\UserModel;
 use Iquesters\Foundation\System\Http\ApiResponse;
 use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Helpers\LoginHelper;
 use Iquesters\UserManagement\Services\SignIn\SignInOutcome;
 use Iquesters\UserManagement\Services\SignIn\SignInService;
+use Iquesters\UserManagement\Support\AccountDeletion;
+use Iquesters\UserManagement\Support\AccountMerge;
 use Iquesters\UserManagement\Support\GoogleAccounts;
 use Iquesters\UserManagement\Support\NameConfirmation;
 use Iquesters\UserManagement\Support\Terms;
@@ -33,10 +34,12 @@ use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
  *
  *   0. POST auth/identify     {identifier}                       → new or existing, how they can sign in (no code sent)
  *   1. POST auth/code/request {identifier, resend?}               → a code by email or WhatsApp
- *   2. POST auth/code/verify  {identifier, code, accept_terms?, name?, fields?, device_name (apps)}
+ *   2. POST auth/code/verify  {identifier, code, accept_terms?, name?, fields?, device_name (apps), deletion_gate?}
  *                                                                 → apps {token, user} · website {redirect_url, user}
  *      or  POST auth/google   {id_token, device_name (apps), …}  → the same
- *   then GET/PATCH auth/me · POST auth/logout · GET/DELETE auth/devices · DELETE auth/me
+ *   then GET/PATCH auth/me · POST auth/logout · GET/DELETE auth/devices
+ *   deleting the account: GET auth/me/deletion · DELETE auth/me {accept_terms} · POST auth/me/cancel-deletion {accept_terms}
+ *     (user.deletion_pending + user.delete_after: the app shows only "Keep my account" until they choose)
  *
  * Answers in foundation's standard envelope (ApiResponse): the data under
  * response_schema.data, a refusal's fields under response_schema.errors.
@@ -123,6 +126,7 @@ class AppAuthController extends Controller
             'device_id' => ['nullable', 'string', 'max:100'],
             'name' => ['nullable', 'string', 'max:255'],
             'accept_terms' => ['nullable', 'boolean'],
+            'deletion_gate' => ['nullable', 'boolean'],
             'fields' => ['nullable', 'array'],
             'meta' => ['nullable', 'array'],
         ]);
@@ -163,6 +167,7 @@ class AppAuthController extends Controller
             'device_name' => [Rule::requiredIf(! $this->fromWebsite($request)), 'nullable', 'string', 'max:100'],
             'device_id' => ['nullable', 'string', 'max:100'],
             'accept_terms' => ['nullable', 'boolean'],
+            'deletion_gate' => ['nullable', 'boolean'],
         ]);
         if (! $this->signIn->googleAvailable()) {
             return ApiResponse::error('Google sign-in is not available.', 404);
@@ -282,21 +287,142 @@ class AppAuthController extends Controller
             : ApiResponse::error('Device not found.', 404);
     }
 
-    /** Delete my account (app stores require it in the app). */
+    /**
+     * Before showing "Delete your account?": how long it waits, and what has to be settled
+     * first (a paid registration coming up, a payment being checked…; empty: it can go ahead).
+     */
+    public function deletion(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $blockers = AccountDeletion::blockers($user);
+
+        return ApiResponse::success([
+            'days' => AccountDeletion::days(),
+            'can_delete' => $blockers === [],
+            'blockers' => $blockers,
+            'deletion_pending' => AccountDeletion::isPending($user),
+            'delete_after' => AccountDeletion::deleteAfter($user)?->toIso8601String(),
+        ]);
+    }
+
+    /**
+     * Delete my account (app stores require it in the app), like Wiimo: the box ticked
+     * (accept_terms; older apps send confirm), then a countdown: signed out of every device
+     * now, deleted for good after `days`; signing in and choosing Keep my account stops it.
+     * Asking again keeps the first date.
+     */
     public function destroy(Request $request): JsonResponse
     {
-        $request->validate(['confirm' => ['accepted']], ['confirm.accepted' => 'Confirm that you want to delete your account.']);
+        if (! $request->boolean('accept_terms') && ! $request->boolean('confirm')) {
+            return $this->refused('Please tick the box to confirm.', 'accept_terms');
+        }
         $user = $request->user();
 
-        if (method_exists($user, 'hasRole') && $user->hasRole('super-admin') && UserModel::query()->role('super-admin')->count() <= 1) {
-            return ApiResponse::error('You are the only super admin. Make another user super admin before deleting your account.', 422);
+        if ($blockers = AccountDeletion::blockers($user)) {
+            return ApiResponse::validationError(['account' => $blockers], 'Your account can\'t be deleted yet. Finish or cancel these first.');
         }
 
-        static::logInfo('User deleted their account from the app', ['user_id' => $user->id]);
-        $user->tokens()->delete();
-        $user->delete();
+        $deleteAfter = AccountDeletion::request($user);
+        static::logInfo('User asked to delete their account from the app', ['user_id' => $user->id]);
+        $days = AccountDeletion::days();
 
-        return ApiResponse::success(null, 'Your account has been deleted.');
+        return ApiResponse::success(
+            ['delete_after' => $deleteAfter->toIso8601String(), 'days' => $days],
+            "Deletion scheduled. Sign in within {$days} days and choose Keep my account to cancel."
+        );
+    }
+
+    /**
+     * Add or change my email or mobile, step 1: a code to it (Support\AccountMerge). Whether it
+     * belongs to another account is said only after the code (so no one can look people up).
+     */
+    public function contactCode(Request $request): JsonResponse
+    {
+        $request->validate(['identifier' => ['required', 'string', 'max:255'], 'country_dial_code' => ['nullable', 'string', 'max:6']]);
+        $resolved = AccountMerge::resolve($request->string('identifier')->toString(), $request->input('country_dial_code'));
+        if ($refusal = AccountMerge::cannotChange($request->user(), $resolved)) {
+            return $this->refused($refusal, 'identifier');
+        }
+        $sent = AccountMerge::sendCode($resolved, $request->ip(), $request->userAgent());
+        if (! $sent['success']) {
+            return $this->refused((string) $sent['message'], 'identifier');
+        }
+
+        return ApiResponse::success([
+            'identifier_type' => $resolved['identifier_type'],
+            'delivery_channel' => $resolved['delivery_channel'],
+            'masked_identifier' => $resolved['masked_identifier'],
+            'cooldown_seconds' => (int) ($sent['cooldown_seconds'] ?? 0),
+        ], $resolved['delivery_channel'] === 'email' ? 'We emailed you a code.' : 'We sent you a code on WhatsApp.');
+    }
+
+    /**
+     * Step 2: the code. status "saved" (it was free: now this account's), or "other_account":
+     * another account has it; merge_token to combine them (null, with refusals, when they can't be).
+     */
+    public function contactVerify(Request $request): JsonResponse
+    {
+        $request->validate([
+            'identifier' => ['required', 'string', 'max:255'],
+            'country_dial_code' => ['nullable', 'string', 'max:6'],
+            'code' => ['required', 'string', 'max:12'],
+        ]);
+        $user = $request->user();
+        $resolved = AccountMerge::resolve($request->string('identifier')->toString(), $request->input('country_dial_code'));
+        if ($refusal = AccountMerge::cannotChange($user, $resolved)) {
+            return $this->refused($refusal, 'identifier');
+        }
+        $result = AccountMerge::verify($user, $resolved, $request->string('code')->toString(), $request->ip());
+        if ($result['status'] === 'refused') {
+            return $this->refused($result['message'], 'code');
+        }
+
+        return ApiResponse::success([
+            'status' => $result['status'],
+            'other' => $result['other'] ?? null,
+            'merge_token' => $result['merge_token'] ?? null,
+            'can_merge' => ! empty($result['merge_token']),
+            'refusals' => $result['refusals'] ?? [],
+            'user' => $this->userData($user->fresh()),
+        ], $result['message']);
+    }
+
+    /** Step 3: combine the other account into this one (the box ticked: accept_terms). */
+    public function merge(Request $request): JsonResponse
+    {
+        $request->validate(['merge_token' => ['required', 'string', 'max:100']]);
+        if (! $request->boolean('accept_terms')) {
+            return $this->refused('Please tick the box to combine the accounts.', 'accept_terms');
+        }
+        $user = $request->user();
+        try {
+            $notes = AccountMerge::merge($user, $request->string('merge_token')->toString());
+        } catch (\RuntimeException $e) {
+            return $this->refused($e->getMessage(), 'merge_token');
+        }
+
+        return ApiResponse::success(
+            ['notes' => $notes, 'user' => $this->userData($user->fresh())],
+            'Your accounts were combined. Your registrations, payments and memberships are now in one place.'
+        );
+    }
+
+    /** "Keep my account": only with the Terms box ticked (accept_terms). Nothing waiting: fine too. */
+    public function cancelDeletion(Request $request): JsonResponse
+    {
+        if (! $request->boolean('accept_terms')) {
+            return $this->refused('Please accept the Terms and conditions and the Privacy policy to keep your account.', 'accept_terms');
+        }
+        $user = $request->user();
+        if (Terms::required() && ! Terms::hasAccepted($user)) {
+            Terms::record($user);
+        }
+        $cancelled = AccountDeletion::cancel($user);
+
+        return ApiResponse::success(
+            ['cancelled' => $cancelled, 'user' => $this->userData($user->fresh())],
+            'Welcome back. Your account deletion has been cancelled.'
+        );
     }
 
     // ---- helpers -------------------------------------------------------------
@@ -390,17 +516,29 @@ class AppAuthController extends Controller
         static::logInfo('Signed in on the website', ['user_id' => $outcome->user->getKey(), 'method' => $method, 'created' => $outcome->created]);
 
         $default = route(ConfProvider::from(Module::USER_MGMT)->default_auth_route ?? 'dashboard');
+        // Waiting to be deleted: "Keep my account" first (LoginHelper kept the wait going).
+        $next = AccountDeletion::isPending($outcome->user->fresh())
+            ? route('account.keep')
+            : (string) $request->session()->pull('url.intended', $default);
 
         return ApiResponse::success([
             'created' => $outcome->created,
-            'redirect_url' => (string) $request->session()->pull('url.intended', $default),
+            'redirect_url' => $next,
             'user' => $this->userData($outcome->user->fresh()),
         ], $outcome->created ? 'Account created and signed in.' : 'Signed in.', $outcome->created ? 201 : 200);
     }
 
-    /** The device's token: one per device (the same device_id signing in again replaces its old one). */
+    /**
+     * The device's token: one per device (the same device_id signing in again replaces its old one).
+     *
+     * An account waiting to be deleted: an app that shows "Keep my account" sends deletion_gate
+     * and the wait goes on (user.deletion_pending, then POST auth/me/cancel-deletion); an older
+     * app that doesn't, signing in stops the deletion (deletion_cancelled), so nothing is deleted
+     * behind its back.
+     */
     private function signedIn(Request $request, Model $user, string $method, bool $created = false): JsonResponse
     {
+        $deletion = AccountDeletion::onSignIn($user, $request->boolean('deletion_gate'));
         $deviceId = trim((string) $request->input('device_id', ''));
         $deviceName = trim(preg_replace('/[\r\n#]+/', ' ', $request->string('device_name')->toString())) ?: 'App';
         if ($deviceId !== '') {
@@ -416,6 +554,7 @@ class AppAuthController extends Controller
             'token' => $token,
             'token_type' => 'Bearer',
             'created' => $created,
+            'deletion_cancelled' => $deletion['cancelled'],
             'user' => $this->userData($user->fresh()),
         ], $created ? 'Account created and signed in.' : 'Signed in.', $created ? 201 : 200);
     }
@@ -433,6 +572,9 @@ class AppAuthController extends Controller
             'phone_verified' => ! empty($user->phone_verified_at),
             'name_confirmed' => NameConfirmation::isConfirmed($user),
             'terms_accepted' => ! Terms::required() || Terms::hasAccepted($user),
+            // Waiting to be deleted: the app shows only "Keep my account" until they choose.
+            'deletion_pending' => AccountDeletion::isPending($user),
+            'delete_after' => AccountDeletion::deleteAfter($user)?->toIso8601String(),
             // How they chose to see dates and times (Settings); null: the device's own.
             'time' => [
                 'timezone' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::TIMEZONE) ?: null,

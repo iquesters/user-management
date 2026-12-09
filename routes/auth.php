@@ -1,6 +1,7 @@
 <?php
 
 use Iquesters\UserManagement\Http\Controllers\Auth\TermsController;
+use Iquesters\UserManagement\Http\Controllers\Auth\AccountDeletionController;
 use Illuminate\Support\Facades\Route;
 use Iquesters\UserManagement\Http\Controllers\Auth\AuthenticatedSessionController;
 use Iquesters\UserManagement\Http\Controllers\Auth\ConfirmablePasswordController;
@@ -14,12 +15,16 @@ use Iquesters\UserManagement\Http\Controllers\Auth\RegisteredUserController;
 use Iquesters\UserManagement\Http\Controllers\Auth\SetupController;
 use Iquesters\UserManagement\Http\Controllers\Auth\UnifiedAuthController;
 use Iquesters\UserManagement\Http\Controllers\Auth\VerifyEmailController;
+use Iquesters\UserManagement\Http\Controllers\AccountContactController;
 use Iquesters\UserManagement\Http\Controllers\DashboardController;
 use Iquesters\UserManagement\Http\Controllers\MediaController;
 use Iquesters\UserManagement\Http\Controllers\ProfileController;
 use Iquesters\UserManagement\Http\Middleware\RequireSetup;
 
 Route::middleware('web')->group(function () {
+
+    // How to delete an account (public: the app stores ask for it). Signed in: to Settings.
+    Route::get('delete-account', [AccountDeletionController::class, 'info'])->name('account.delete.info');
 
     Route::middleware('guest')->group(function () {
 
@@ -64,6 +69,10 @@ Route::middleware('web')->group(function () {
         Route::get('accept-terms', [TermsController::class, 'show'])->name('terms.accept');
         Route::post('accept-terms', [TermsController::class, 'store'])->name('terms.accept.store');
 
+        // An account waiting to be deleted: "Keep my account" or sign out (EnsureAccountKept sends people here).
+        Route::get('account/keep', [AccountDeletionController::class, 'keep'])->name('account.keep');
+        Route::post('account/keep', [AccountDeletionController::class, 'store'])->name('account.keep.store');
+
         // Email Verification
         Route::get('verify-email', EmailVerificationPromptController::class)->name('verification.notice');
         Route::get('verify-email/{id}/{hash}', VerifyEmailController::class)
@@ -93,6 +102,16 @@ Route::middleware('web')->group(function () {
         Route::post('/profile/picture', [ProfileController::class, 'updatePicture'])->name('profile.picture.update');
 
         Route::get('/settings', [ProfileController::class, 'settings'])->name('settings');
+
+        // Settings → Sign-in details: add or change the email or mobile (a code proves it); combine accounts.
+        Route::prefix('settings/contact')->name('settings.contact.')->group(function () {
+            Route::post('code', [AccountContactController::class, 'sendCode'])->middleware('throttle:10,1')->name('code');
+            Route::get('verify', [AccountContactController::class, 'showVerify'])->name('verify');
+            Route::post('verify', [AccountContactController::class, 'verify'])->middleware('throttle:10,1')->name('verify.store');
+            Route::get('merge', [AccountContactController::class, 'showMerge'])->name('merge');
+            Route::post('merge', [AccountContactController::class, 'merge'])->name('merge.store');
+            Route::get('cancel', [AccountContactController::class, 'cancel'])->name('cancel');
+        });
         Route::get('/myprofile', [ProfileController::class, 'myprofile'])->name('myprofile');
         Route::post('/remove-profile-picture', [MediaController::class, 'removeProfilePicture'])->name('profile.picture.remove');
         Route::get('/profile-picture/{filename}', [MediaController::class, 'picture'])

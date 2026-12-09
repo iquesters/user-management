@@ -136,9 +136,11 @@ class AppSignInApiTest extends TestCase
         $this->app['auth']->forgetGuards();
         $leaving = $signUp('leaving@example.test');
 
-        $this->withToken($leaving)->deleteJson(self::API.'/me')->assertStatus(422)->assertJsonValidationErrors('confirm', 'response_schema.errors');
-        $this->withToken($leaving)->deleteJson(self::API.'/me', ['confirm' => true])->assertOk();
-        $this->assertFalse(UserModel::query()->where('email', 'leaving@example.test')->exists());
+        $this->withToken($leaving)->deleteJson(self::API.'/me')->assertStatus(422)->assertJsonValidationErrors('accept_terms', 'response_schema.errors');
+        // Older apps send confirm; it starts the countdown (not deleted now).
+        $this->withToken($leaving)->deleteJson(self::API.'/me', ['confirm' => true])->assertOk()
+            ->assertJsonPath('response_schema.data.days', 30);
+        $this->assertNotNull(UserModel::query()->where('email', 'leaving@example.test')->value('deletion_requested_at'));
 
         // The platform's only super admin can't delete themselves (someone must stay in charge).
         $this->app['auth']->forgetGuards();

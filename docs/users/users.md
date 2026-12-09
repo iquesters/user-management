@@ -55,6 +55,23 @@ This document is for:
 - User is redirected to login
 - Protected pages are inaccessible until next login
 
+### 4.8 Delete My Own Account
+- **Settings → Delete account** (in the app: Profile → Delete account): tick the box and confirm
+- This starts a 30-day countdown (setting `account_deletion_days`): you are signed out of every device right away
+- Sign in again before the date and choose **Keep my account** to stop it; until you choose, that is the only page you see
+- After the countdown the account is deleted for good: your name, email, mobile, picture and sign-in details are removed; payments, orders and past registrations stay as "Deleted user"
+- Not possible while something is unsettled (a paid registration coming up, a payment being checked, the only admin of an organisation, the only super admin): Settings lists what to finish or cancel first
+- Emails tell you when it is scheduled, when someone signs in while it waits, when it is cancelled and when it is done
+- `/delete-account` explains this to anyone (the app stores ask for such a page)
+
+### 4.9 Change My Email or Mobile, Combine Two Accounts
+- **Settings → Sign-in details** (in the app: Profile → Sign-in details) shows the email and mobile you sign in with
+- Type a new email or mobile: a code is sent to it; nothing changes until you type the code
+- If it belongs to another account, that is said only after the code. If both accounts are yours you can **combine** them: tick the box and choose **Combine accounts**. Registrations, payments, memberships and roles move into the account you are signed in to, and the other account is removed. It cannot be undone
+- Not possible for super admins, an account waiting to be deleted, two different Google accounts, or two accounts with different mobile numbers (or emails); the page says why
+- An email from Google sign-in can't be changed here (change it in Google)
+- If both accounts were registered for the same event, both registrations are kept and the organiser sees a note on each
+
 ## 5. Security Principles
 - Passwords are stored securely
 - All input fields are validated

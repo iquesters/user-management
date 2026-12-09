@@ -976,7 +976,7 @@ class UserManagementSeeder extends BaseSeeder
                         ['value' => 'unknown', 'label' => 'Unknown'],
                     ],
                 ],
-                ['id' => 'email', 'label' => 'Email', 'type' => 'email', 'readonly' => true],
+                ['id' => 'email', 'label' => 'Email', 'type' => 'email', 'readonly' => true, 'helperText' => 'To add or change it, use Sign-in details: a code is sent to it first.'],
                 ['id' => 'email_status', 'label' => 'Email verification', 'type' => 'text', 'display' => 'badge', 'showIn' => ['view']],
                 // Mobile: the country code and the number, as on every other form. Saving it makes it
                 // theirs (forms prefill it); a new number is verified once they sign in with it by code.
@@ -1099,29 +1099,65 @@ class UserManagementSeeder extends BaseSeeder
             'actions' => $submit('Set password'),
         ]);
 
-        // Sent as POST + _method=DELETE: the JSON client sends no body with DELETE.
-        $deleteCommon = [
+        // Delete my account (Settings): the Terms box, then a countdown (Support\AccountDeletion),
+        // like Wiimo. Sent as POST + _method=DELETE: the JSON client sends no body with DELETE.
+        $deleteAccount = [
             'endpoint' => '/profile',
             'method' => 'POST',
             'allowCancel' => false,
             'modes' => ['edit' => ['allowCancel' => false]],
-            'defaultFieldSize' => 'auto',
-            'submitButtonLabel' => 'Delete my account',
-            'actions' => $submit('Delete my account', 'danger'),
-        ];
-        $methodField = ['id' => '_method', 'type' => 'hidden', 'default' => 'DELETE'];
-
-        $this->upsertFormSchema('user-delete-account', 'Delete Account', 'Delete the signed-in user\'s account (confirm with password)', $deleteCommon + [
+            'defaultFieldSize' => 12,
+            'submitButtonLabel' => 'Delete account',
+            'actions' => $submit('Delete account', 'danger'),
             'fields' => [
-                $methodField,
-                ['id' => 'password', 'label' => 'Enter your password to confirm', 'type' => 'password', 'required' => true, 'autocomplete' => 'current-password'],
+                ['id' => '_method', 'type' => 'hidden', 'default' => 'DELETE'],
+                \Iquesters\UserManagement\Support\Terms::field(),
             ],
+        ];
+        $this->upsertFormSchema('user-delete-account', 'Delete Account', 'Delete the signed-in user\'s account: the Terms box, then a countdown that can be stopped', $deleteAccount);
+        // @deprecated since 2.8: the same form (there is no password or email to type any more); kept for pages that name it.
+        $this->upsertFormSchema('user-delete-account-email', 'Delete Account', 'Same as user-delete-account (deprecated)', $deleteAccount);
+
+        // An account waiting to be deleted (/account/keep): the Terms box + "Keep my account".
+        $this->upsertFormSchema('account-keep', 'Keep my account', 'Stop an account\'s deletion: the Terms box, then Keep my account', [
+            'endpoint' => '/account/keep',
+            'method' => 'POST',
+            'allowCancel' => false,
+            'modes' => ['edit' => ['allowCancel' => false]],
+            'defaultFieldSize' => 12,
+            'submitButtonLabel' => 'Keep my account',
+            'fields' => [\Iquesters\UserManagement\Support\Terms::field()],
         ]);
 
-        $this->upsertFormSchema('user-delete-account-email', 'Delete Account', 'Delete the account of a user without a password (confirm with email)', $deleteCommon + [
+        // Settings → Sign-in details (Support\AccountMerge, AccountContactController): add or change
+        // the email or mobile, proved by a code; another account's: combine the two.
+        $contactCommon = [
+            'method' => 'POST',
+            'allowCancel' => false,
+            'modes' => ['edit' => ['allowCancel' => false]],
+            'defaultFieldSize' => 12,
+        ];
+        $this->upsertFormSchema('account-contact', 'Add or change email or mobile', 'A new email address or mobile number for the signed-in account: a code is sent to it', $contactCommon + [
+            'endpoint' => '/settings/contact/code',
+            'submitButtonLabel' => 'Send code',
             'fields' => [
-                $methodField,
-                ['id' => 'confirm_email', 'label' => 'Type your email address to confirm', 'type' => 'email', 'required' => true, 'autocomplete' => 'off'],
+                ['id' => 'identifier', 'label' => 'New email address or mobile number', 'type' => 'text', 'required' => true, 'autocomplete' => 'off', 'placeholder' => 'you@example.com or 98000 00001', 'helperText' => 'We send a 6-digit code to it (a mobile number gets it on WhatsApp). Nothing changes until you type it.'],
+            ],
+        ]);
+        $this->upsertFormSchema('account-contact-verify', 'Confirm email or mobile', 'The code sent to the new email address or mobile number', $contactCommon + [
+            'endpoint' => '/settings/contact/verify',
+            'submitButtonLabel' => 'Confirm',
+            'fields' => [
+                ['id' => 'code', 'label' => 'Code', 'type' => 'text', 'required' => true, 'autocomplete' => 'one-time-code', 'inputmode' => 'numeric', 'maxLength' => 12, 'placeholder' => '6-digit code'],
+            ],
+        ]);
+        $this->upsertFormSchema('account-merge', 'Combine accounts', 'Combine another account of the person into the signed-in one', $contactCommon + [
+            'endpoint' => '/settings/contact/merge',
+            'submitButtonLabel' => 'Combine accounts',
+            'fields' => [
+                array_merge(\Iquesters\UserManagement\Support\Terms::field(), [
+                    'label' => 'I understand my two accounts will be combined for good, and I agree to the Terms and conditions and the Privacy policy',
+                ]),
             ],
         ]);
     }

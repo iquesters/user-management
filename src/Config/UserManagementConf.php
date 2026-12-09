@@ -46,6 +46,12 @@ class UserManagementConf extends BaseConf
 
     protected string $app_review_code;
 
+    /**
+     * Deleting an account: how many days it waits before it is wiped. Signing in during the
+     * wait and choosing "Keep my account" cancels it (Support\AccountDeletion).
+     */
+    protected int $account_deletion_days;
+
         protected RecaptchaConf $recaptcha;
 
     protected SocialLoginConf $social_login;
@@ -72,6 +78,8 @@ class UserManagementConf extends BaseConf
 
         $default_values->app_review_identifier = '';
         $default_values->app_review_code = '';
+
+        $default_values->account_deletion_days = 30;
 
         $default_values->recaptcha = new RecaptchaConf;
         $default_values->recaptcha->prepareDefault($default_values->recaptcha);
@@ -100,6 +108,7 @@ class UserManagementConf extends BaseConf
             'terms_version' => 'string|max:32',
             'app_review_identifier' => 'nullable|string|max:255',
             'app_review_code' => 'nullable|string|max:32',
+            'account_deletion_days' => 'integer|min:1|max:365',
         ];
     }
 }

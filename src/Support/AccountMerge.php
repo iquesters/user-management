@@ -1,0 +1,296 @@
+<?php
+
+namespace Iquesters\UserManagement\Support;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Iquesters\Foundation\Support\AccountLifecycle;
+use Iquesters\Foundation\Support\UserModel;
+use Iquesters\UserManagement\Models\UserMeta;
+use Iquesters\UserManagement\Services\OtpService;
+use Iquesters\UserManagement\Services\SignIn\SignInService;
+
+/**
+ * Adding or changing an account's email or mobile, and combining two accounts, like Wiimo
+ * (website Settings → Sign-in details, and the apps):
+ *
+ *   sendCode()  a code to the new email (or the mobile on WhatsApp). Nothing is saved yet.
+ *   verify()    the code proves it is theirs. Free: it becomes this account's (added, or in
+ *               place of the old one). Another account's: only now is that said (so this
+ *               can't be used to look people up), and combining is offered (offer()) unless
+ *               it would be refused (refusals()).
+ *   merge()     the person ticked the box: the other account's registrations, orders,
+ *               payments, memberships, roles… move here (each module's mover, foundation
+ *               AccountLifecycle), with its Google link and the email or mobile this one
+ *               lacks; the other account stops (status "merged", signed out everywhere).
+ *               This account is the one kept.
+ */
+class AccountMerge
+{
+    public const STATUS_MERGED = 'merged';
+
+    /** How long a combine offer stays open after the code (minutes). */
+    private const OFFER_MINUTES = 15;
+
+    /**
+     * What is typed: an email or a mobile number, normalised, and whose it is.
+     *
+     * @return array{identifier_type: string, normalized_identifier: string, masked_identifier: string, delivery_channel: string, user: ?Model}
+     */
+    public static function resolve(string $identifier, ?string $countryDialCode = null): array
+    {
+        return app(SignInService::class)->resolve($identifier, $countryDialCode);
+    }
+
+    /**
+     * Why this email or mobile can't be added or changed here (null: it can). Checked before a
+     * code is sent.
+     */
+    public static function cannotChange(Model $user, array $resolved): ?string
+    {
+        $type = $resolved['identifier_type'];
+        $value = $resolved['normalized_identifier'];
+        if (! app(SignInService::class)->isValidIdentifier($resolved)) {
+            return 'Enter an email address or a mobile number.';
+        }
+        if ($type === 'email' ? strcasecmp((string) $user->email, $value) === 0 : (string) $user->phone === $value) {
+            return 'That is already this account\'s.';
+        }
+        // Google signs in by the email: a Google account's email changes in Google, not here.
+        if ($type === 'email' && $user->email && self::googleId($user)) {
+            return 'Your email comes from your Google account, so it can\'t be changed here.';
+        }
+
+        return null;
+    }
+
+    /**
+     * Send the code (a sign-up code: to any address, whether it has an account or not).
+     *
+     * @return array{success: bool, message: string, cooldown_seconds?: int}
+     */
+    public static function sendCode(array $resolved, ?string $ip, ?string $userAgent): array
+    {
+        return app(OtpService::class)->sendRegistrationOtp(
+            $resolved['identifier_type'], $resolved['normalized_identifier'], $resolved['delivery_channel'], $ip, $userAgent
+        );
+    }
+
+    /**
+     * Check the code. Then: saved (it was free), or another account's: a combine offer
+     * (or why combining isn't possible).
+     *
+     * @return array{status: 'refused'|'saved'|'other_account', message: string, other?: array, merge_token?: ?string, refusals?: array<int, string>}
+     */
+    public static function verify(Model $user, array $resolved, string $code, ?string $ip): array
+    {
+        $type = $resolved['identifier_type'];
+        $value = $resolved['normalized_identifier'];
+        $checked = app(OtpService::class)->verifyOtpChallenge($type, $value, $resolved['delivery_channel'], $code, $ip);
+        if (! $checked['success']) {
+            return ['status' => 'refused', 'message' => $checked['message'] ?? 'That code is not right.'];
+        }
+
+        $other = app(\Iquesters\UserManagement\Services\IdentifierResolverService::class)->findUserByIdentifier($type, $value);
+        if (! $other || $other->is($user)) {
+            self::setIdentifier($user, $type, $value);
+            Log::info('Sign-in detail added or changed', ['user_id' => $user->getKey(), 'type' => $type]);
+
+            return ['status' => 'saved', 'message' => ($type === 'email' ? 'Email address' : 'Mobile number').' saved.'];
+        }
+
+        $what = $type === 'email' ? 'email address' : 'mobile number';
+        $refusals = self::refusals($user, $other, $type);
+
+        return [
+            'status' => 'other_account',
+            'message' => $refusals
+                ? "This {$what} belongs to another account. ".$refusals[0]
+                : "This {$what} belongs to another account. If that account is yours, you can combine the two: its registrations, payments and memberships move into this account and the other account is removed. This cannot be undone.",
+            'other' => self::describe($other),
+            'merge_token' => $refusals ? null : self::offer($user, $other, $type, $value),
+            'refusals' => $refusals,
+        ];
+    }
+
+    /**
+     * Why these two accounts can't be combined here (empty: they can). Checked before
+     * offering, and again when combining.
+     *
+     * @return array<int, string>
+     */
+    public static function refusals(Model $keep, Model $other, string $provedType): array
+    {
+        $refusals = [];
+        if ($keep->is($other)) {
+            return ['That is this account.'];
+        }
+        if (in_array($other->status ?? null, [AccountDeletion::STATUS_DELETED, self::STATUS_MERGED], true)) {
+            $refusals[] = 'That account no longer exists.';
+        }
+        foreach ([$keep, $other] as $account) {
+            if (method_exists($account, 'hasRole') && $account->hasRole('super-admin')) {
+                $refusals[] = 'Accounts of super admins can\'t be combined here. Please contact support.';
+                break;
+            }
+        }
+        if (AccountDeletion::isPending($keep) || AccountDeletion::isPending($other)) {
+            $refusals[] = 'One of the accounts is waiting to be deleted.';
+        }
+        $keepGoogle = self::googleId($keep);
+        $otherGoogle = self::googleId($other);
+        if ($keepGoogle && $otherGoogle && $keepGoogle !== $otherGoogle) {
+            $refusals[] = 'The two accounts are linked to different Google accounts, so they can\'t be combined here.';
+        }
+        // Only one email and one mobile stay: the one proved, and the other kind must not clash.
+        if ($provedType === 'email' && $keep->phone && $other->phone && $keep->phone !== $other->phone) {
+            $refusals[] = 'The two accounts have different mobile numbers, so they can\'t be combined here.';
+        }
+        if ($provedType === 'phone' && $keep->email && $other->email && strcasecmp($keep->email, $other->email) !== 0) {
+            $refusals[] = 'The two accounts have different email addresses, so they can\'t be combined here.';
+        }
+        // A Google account is found by its email: combining must not lose it.
+        if ($provedType === 'email' && $keepGoogle && ! $otherGoogle && $keep->email) {
+            $refusals[] = 'Your email comes from your Google account, so it can\'t be changed here.';
+        }
+
+        return array_values(array_unique($refusals));
+    }
+
+    /** A combine offer for these two, for the next step (merge_token). */
+    public static function offer(Model $keep, Model $other, string $type, string $value): string
+    {
+        $token = Str::random(40);
+        Cache::put(self::cacheKey($token), [
+            'keep' => (int) $keep->getKey(),
+            'other' => (int) $other->getKey(),
+            'type' => $type,
+            'value' => $value,
+        ], now()->addMinutes(self::OFFER_MINUTES));
+
+        return $token;
+    }
+
+    /**
+     * The offer behind a merge_token, for this person only (null: none, expired or not theirs).
+     *
+     * @return array{other: Model, type: string, value: string}|null
+     */
+    public static function offered(Model $keep, string $token): ?array
+    {
+        $offer = $token !== '' ? Cache::get(self::cacheKey($token)) : null;
+        if (! is_array($offer) || (int) ($offer['keep'] ?? 0) !== (int) $keep->getKey()) {
+            return null;
+        }
+        $other = UserModel::query()->find($offer['other']);
+
+        return $other ? ['other' => $other, 'type' => (string) $offer['type'], 'value' => (string) $offer['value']] : null;
+    }
+
+    /**
+     * Combine: the other account's things move into $keep (see the class comment).
+     *
+     * @return array<int, string> notes for the person (e.g. both accounts were in one event)
+     *
+     * @throws \RuntimeException with the refusal when it can't be done
+     */
+    public static function merge(Model $keep, string $token): array
+    {
+        $offer = self::offered($keep, $token);
+        if (! $offer) {
+            throw new \RuntimeException('This has expired. Please confirm the email or mobile number again.');
+        }
+        $other = $offer['other'];
+        if ($refusals = self::refusals($keep, $other, $offer['type'])) {
+            throw new \RuntimeException($refusals[0]);
+        }
+
+        $notes = DB::transaction(function () use ($keep, $other, $offer) {
+            $notes = AccountLifecycle::move((int) $other->getKey(), (int) $keep->getKey());
+
+            // The platform's roles: both accounts' (the stronger kept).
+            if (method_exists($other, 'getRoleNames') && method_exists($keep, 'assignRole')) {
+                foreach ($other->getRoleNames() as $role) {
+                    if (! $keep->hasRole($role)) {
+                        $keep->assignRole($role);
+                    }
+                }
+            }
+
+            $otherEmail = $other->email;
+            $otherEmailVerified = $other->email_verified_at;
+            $otherPhone = $other->phone;
+            $otherPhoneVerified = $other->phone_verified_at;
+            $otherGoogle = self::googleId($other);
+
+            // The other account stops: signed out, its sign-in details free for this one.
+            AccountDeletion::signOutEverywhere($other);
+            $other->forceFill([
+                'email' => null, 'email_verified_at' => null, 'phone' => null, 'phone_verified_at' => null,
+                'password' => Hash::make(Str::random(40)), 'remember_token' => null, 'status' => self::STATUS_MERGED,
+            ])->save();
+            UserMeta::query()->where('ref_parent', $other->getKey())->where('meta_key', 'google_id')->delete();
+            UserMeta::query()->updateOrCreate(['ref_parent' => $other->getKey(), 'meta_key' => 'merged_into'], ['meta_value' => (string) ($keep->uid ?? $keep->getKey()), 'status' => 'active']);
+
+            // The one proved is this account's now; the other kind comes over when this one has none.
+            self::setIdentifier($keep, $offer['type'], $offer['value']);
+            if ($offer['type'] === 'email' && ! $keep->phone && $otherPhone) {
+                $keep->forceFill(['phone' => $otherPhone, 'phone_verified_at' => $otherPhoneVerified])->save();
+            }
+            if ($offer['type'] === 'phone' && ! $keep->email && $otherEmail) {
+                $keep->forceFill(['email' => $otherEmail, 'email_verified_at' => $otherEmailVerified])->save();
+            }
+            if ($otherGoogle && ! self::googleId($keep)) {
+                UserMeta::query()->updateOrCreate(['ref_parent' => $keep->getKey(), 'meta_key' => 'google_id'], ['meta_value' => $otherGoogle, 'status' => 'active']);
+            }
+
+            return $notes;
+        });
+
+        Cache::forget(self::cacheKey($token));
+        AccountEmails::send(AccountEmails::MERGED, $keep->fresh());
+        Log::info('Accounts combined', ['kept' => $keep->getKey(), 'other' => $other->getKey(), 'notes' => count($notes)]);
+
+        return $notes;
+    }
+
+    /** What the person is shown about the other account (masked: they proved only one detail). */
+    public static function describe(Model $other): array
+    {
+        $resolver = app(\Iquesters\UserManagement\Services\IdentifierResolverService::class);
+
+        return [
+            'email' => $other->email ? $resolver->maskIdentifier('email', (string) $other->email) : null,
+            'phone' => $other->phone ? $resolver->maskIdentifier('phone', (string) $other->phone) : null,
+            'since' => $other->created_at?->toIso8601String(),
+        ];
+    }
+
+    /** Add or change the account's email or mobile, proved by a code (so verified). */
+    private static function setIdentifier(Model $user, string $type, string $value): void
+    {
+        if ($type === 'email') {
+            $user->forceFill(['email' => $value, 'email_verified_at' => now()])->save();
+
+            return;
+        }
+        $user->forceFill(['phone' => $value, 'phone_verified_at' => now()])->save();
+        PhoneConfirmation::confirm($user);
+    }
+
+    private static function googleId(Model $user): ?string
+    {
+        $id = UserMeta::query()->where('ref_parent', $user->getKey())->where('meta_key', 'google_id')->value('meta_value');
+
+        return $id !== null && $id !== '' ? (string) $id : null;
+    }
+
+    private static function cacheKey(string $token): string
+    {
+        return 'account-merge:'.hash('sha256', $token);
+    }
+}

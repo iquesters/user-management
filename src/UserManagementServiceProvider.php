@@ -59,8 +59,17 @@ class UserManagementServiceProvider extends BaseServiceProvider
 
         // Once after updating to 2.5.1: code sign-ups wrongly marked as having confirmed the guessed name.
         if ($this->app->runningInConsole()) {
-            $this->commands([\Iquesters\UserManagement\Console\UnconfirmGuessedNames::class]);
+            $this->commands([
+                \Iquesters\UserManagement\Console\UnconfirmGuessedNames::class,
+                \Iquesters\UserManagement\Console\DeleteAccounts::class,
+            ]);
         }
+
+        // Deleting an account: its emails, and the daily run that deletes those whose wait is over.
+        \Iquesters\UserManagement\Support\AccountEmails::register();
+        $this->callAfterResolving(\Illuminate\Console\Scheduling\Schedule::class, function ($schedule) {
+            $schedule->command('user-management:delete-accounts')->dailyAt('03:30')->withoutOverlapping()->onOneServer();
+        });
 
         Assets::registerRoutes();
 
@@ -71,6 +80,8 @@ class UserManagementServiceProvider extends BaseServiceProvider
 
         // Signed-in people agree to the current Terms / Privacy policy once (Terms::required()).
         $this->app['router']->pushMiddlewareToGroup('web', \Iquesters\UserManagement\Http\Middleware\EnsureTermsAccepted::class);
+        // An account waiting to be deleted sees only "Keep my account" (Support\AccountDeletion).
+        $this->app['router']->pushMiddlewareToGroup('web', \Iquesters\UserManagement\Http\Middleware\EnsureAccountKept::class);
 
         $this->publishes([
             __DIR__.'/../resources/views/layouts/package.blade.php' => resource_path('views/vendor/usermanagement/layouts/package.blade.php'),
