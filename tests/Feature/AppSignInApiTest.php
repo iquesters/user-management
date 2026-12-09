@@ -204,4 +204,13 @@ class AppSignInApiTest extends TestCase
     {
         $this->postJson(self::API.'/google', ['id_token' => 'x', 'device_name' => 'Phone'])->assertStatus(404);
     }
+
+    public function test_the_sign_in_options_say_google_is_off_and_give_no_client_id(): void
+    {
+        // Anyone may ask (the sign-in screens ask before anyone is signed in).
+        $this->getJson(self::API.'/options')
+            ->assertOk()
+            ->assertJsonPath('response_schema.data.google.enabled', false)
+            ->assertJsonPath('response_schema.data.google.client_id', null);
+    }
 }

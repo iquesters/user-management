@@ -16,6 +16,7 @@ use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Helpers\LoginHelper;
 use Iquesters\UserManagement\Services\SignIn\SignInOutcome;
 use Iquesters\UserManagement\Services\SignIn\SignInService;
+use Iquesters\UserManagement\Support\GoogleAccounts;
 use Iquesters\UserManagement\Support\NameConfirmation;
 use Iquesters\UserManagement\Support\Terms;
 use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
@@ -49,6 +50,22 @@ class AppAuthController extends Controller
     use Loggable;
 
     public function __construct(private SignInService $signIn) {}
+
+    /**
+     * How people can sign in here, for the sign-in screens of the apps and the public website:
+     * whether Google is on and its web client ID (public: Google shows it in every page that
+     * uses it). The apps read it instead of keeping their own copy, so turning Google on or
+     * changing the client is a settings change only.
+     */
+    public function options(): JsonResponse
+    {
+        $provider = GoogleAccounts::provider();
+        $clientId = $provider && ($provider->enabled ?? false) ? trim((string) ($provider->client_id ?? '')) : '';
+
+        return ApiResponse::success([
+            'google' => ['enabled' => $clientId !== '', 'client_id' => $clientId !== '' ? $clientId : null],
+        ]);
+    }
 
     /**
      * Step 0 (the website's first step): who is this, without sending anything yet: a new or

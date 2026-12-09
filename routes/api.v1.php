@@ -16,6 +16,9 @@ use Iquesters\UserManagement\Http\Controllers\Api\AppAuthController;
 use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
 
 Route::prefix('auth')->name('auth.')->group(function () {
+    // How one can sign in (Google on or off, its client ID): the sign-in screens ask first.
+    Route::get('options', [AppAuthController::class, 'options'])->middleware('throttle:60,1')->name('options');
+
     // Signing in: a code (email or WhatsApp), or Google. Per IP, kept loose: people on a
     // mobile network often share one IP. Codes have their own cooldown per address (OtpService).
     // EnsureFrontendRequestsAreStateful: a request from this website's own pages (its
