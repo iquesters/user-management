@@ -8,6 +8,7 @@ use Illuminate\Validation\Rules\Password;
 use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\UserInterface\Support\DynamicFormSchema;
+use Iquesters\Foundation\Support\Uid;
 
 /**
  * Bridges this package's auth forms to iquesters/user-interface's FormSchema
@@ -26,17 +27,20 @@ class AuthFormSchema
     public const BOTH = 'both';
 
     /**
-     * Which form the auth pages render, from the auth_form_type conf.
-     * Unknown values, or 'schema'/'both' without user-interface installed,
-     * fall back to classic.
+     * Which form the auth pages render, from the auth_form_type conf: 'schema' (the
+     * default) renders every auth form from its form schema.
+     *
+     * @deprecated since 2.7: 'classic' and 'both' (the hand-written Blade forms). They
+     * still render for a site that set them, and are removed in 3.0. Only without
+     * user-interface installed (no form engine) does it fall back to classic.
      */
     public static function formType(): string
     {
         $type = ConfProvider::from(Module::USER_MGMT)
-            ->auth_form_type ?? self::CLASSIC;
+            ->auth_form_type ?? self::SCHEMA;
 
         if (! in_array($type, [self::CLASSIC, self::SCHEMA, self::BOTH], true)) {
-            return self::CLASSIC;
+            $type = self::SCHEMA;
         }
 
         if ($type !== self::CLASSIC && ! view()->exists('userinterface::components.form')) {
@@ -54,6 +58,73 @@ class AuthFormSchema
     public static function showsSchema(): bool
     {
         return self::formType() !== self::CLASSIC;
+    }
+
+    public const REGISTRATION_DETAILS = 'unified-register-details';
+
+    /**
+     * Keep the sign-up details form schema (the unified sign-in page's "Almost done" step)
+     * in step with the sign-up field settings (registration_fields), which a site changes
+     * at any time. Its fields are those settings; they are marked meta, so the form sends
+     * them under `meta`, which the sign-in API reads as the sign-up fields. The row is
+     * written only when it differs. Called by the seeder and by the sign-in page.
+     */
+    public static function syncRegistrationDetails(): void
+    {
+        if (! Schema::hasTable('form_schemas')) {
+            return;
+        }
+
+        $fields = [
+            // Filled by the page: who, the agreement from the first step, and the code typed.
+            ['id' => 'identifier', 'type' => 'hidden', 'required' => true],
+            ['id' => 'accept_terms', 'type' => 'hidden', 'required' => false],
+            ['id' => 'code', 'type' => 'hidden', 'required' => true],
+        ];
+
+        $types = ['date' => 'date', 'email' => 'email', 'number' => 'number'];
+        foreach (app(\Iquesters\UserManagement\Services\RegistrationFieldService::class)->presentableFields() as $field) {
+            $fields[] = array_filter([
+                'id' => (string) $field['identifier'],
+                'label' => $field['label'],
+                'type' => $types[strtolower((string) $field['field_type'])] ?? 'text',
+                'required' => $field['required'],
+                'meta' => true,
+                'default' => $field['default_value'] ?: null,
+            ], fn ($value) => $value !== null);
+        }
+
+        $schema = json_encode([
+            'endpoint' => '/api/user-management/v1/auth/code/verify',
+            'method' => 'POST',
+            'allowCancel' => false,
+            'modes' => ['edit' => ['allowCancel' => false]],
+            'defaultFieldSize' => 12,
+            'submitButtonLabel' => 'Create my account',
+            'disableSnackbar' => true,
+            'fields' => $fields,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        $existing = DB::table('form_schemas')->where('slug', self::REGISTRATION_DETAILS)->first();
+        if ($existing && $existing->schema === $schema && $existing->status === 'active') {
+            return;
+        }
+
+        DB::table('form_schemas')->updateOrInsert(
+            ['slug' => self::REGISTRATION_DETAILS],
+            [
+                'uid' => $existing->uid ?? Uid::make(),
+                'name' => 'Unified Sign-in — Sign-up details',
+                'description' => 'A new account\'s sign-up fields (from the registration_fields settings), sent with the code',
+                'schema' => $schema,
+                'extra_info' => $existing->extra_info ?? null,
+                'status' => 'active',
+                'created_by' => $existing->created_by ?? null,
+                'updated_by' => null,
+                'created_at' => $existing->created_at ?? now(),
+                'updated_at' => now(),
+            ]
+        );
     }
 
     /**

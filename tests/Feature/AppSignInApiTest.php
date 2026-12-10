@@ -1,0 +1,218 @@
+<?php
+
+namespace Iquesters\UserManagement\Tests\Feature;
+
+use Illuminate\Support\Facades\Hash;
+use Iquesters\Foundation\Enums\Module;
+use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\Foundation\Support\UserModel;
+use Iquesters\UserManagement\Models\OtpAttempt;
+use Iquesters\UserManagement\Support\NameConfirmation;
+use Iquesters\UserManagement\Support\Terms;
+use Iquesters\UserManagement\Tests\TestCase;
+
+/** Sign-in for apps: /api/user-management/v1/auth/… returns a token per device. */
+class AppSignInApiTest extends TestCase
+{
+    private const API = '/api/user-management/v1/auth';
+
+    // Answers come in foundation's envelope: data under response_schema.data, refused fields under response_schema.errors.
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        \Spatie\Permission\Models\Role::findOrCreate('user', 'web'); // new accounts get the default role
+        app(\Illuminate\Contracts\Bus\Dispatcher::class)->withoutDispatchingAfterResponses();
+    }
+
+    /** The code just sent, set to a known one (codes are stored hashed). */
+    private function knownCode(string $email, string $code = '482913'): string
+    {
+        OtpAttempt::query()->where('identifier_value', $email)->where('status', 'active')->update(['code_hash' => Hash::make($code)]);
+
+        return $code;
+    }
+
+    public function test_a_new_person_signs_up_with_an_email_code_and_gets_a_token(): void
+    {
+        $this->postJson(self::API.'/code/request', ['identifier' => 'Pritam@Example.test'])
+            ->assertOk()
+            ->assertJsonPath('response_schema.data.status', 'new')
+            ->assertJsonPath('response_schema.data.delivery_channel', 'email')
+            ->assertJsonPath('response_schema.data.terms_required', true);
+        $code = $this->knownCode('pritam@example.test');
+
+        // The agreement is needed for a new account.
+        $this->postJson(self::API.'/code/verify', ['identifier' => 'pritam@example.test', 'code' => $code, 'device_name' => 'Pixel 7'])
+            ->assertStatus(422)->assertJsonValidationErrors('accept_terms', 'response_schema.errors');
+
+        $response = $this->postJson(self::API.'/code/verify', [
+            'identifier' => 'pritam@example.test', 'code' => $code, 'device_name' => 'Pixel 7', 'device_id' => 'device-1', 'accept_terms' => true,
+        ])->assertCreated()->assertJsonPath('response_schema.data.created', true)->assertJsonPath('response_schema.data.user.email', 'pritam@example.test');
+
+        // No name typed: guessed ("Pritam"), not theirs, so forms leave Name empty.
+        $user = UserModel::query()->where('email', 'pritam@example.test')->firstOrFail();
+        $this->assertSame('Pritam', $user->name);
+        $this->assertFalse(NameConfirmation::isConfirmed($user));
+        $response->assertJsonPath('response_schema.data.user.own_name', null);
+        $this->assertNotNull($user->email_verified_at);
+        $this->assertTrue(Terms::hasAccepted($user));
+
+        // The token works for the signed-in calls.
+        $token = $response->json('response_schema.data.token');
+        $this->withToken($token)->getJson(self::API.'/me')->assertOk()->assertJsonPath('response_schema.data.user.email', 'pritam@example.test');
+    }
+
+    public function test_an_existing_person_signs_in_and_a_wrong_code_is_refused(): void
+    {
+        $this->postJson(self::API.'/code/request', ['identifier' => 'sourav@example.test'])->assertOk();
+        $this->postJson(self::API.'/code/verify', ['identifier' => 'sourav@example.test', 'code' => $this->knownCode('sourav@example.test'), 'device_name' => 'Phone', 'name' => 'Sourav Das', 'accept_terms' => true])->assertCreated();
+        $this->assertTrue(NameConfirmation::isConfirmed(UserModel::query()->where('email', 'sourav@example.test')->firstOrFail())); // typed: theirs
+
+        $this->postJson(self::API.'/code/request', ['identifier' => 'sourav@example.test'])->assertOk()->assertJsonPath('response_schema.data.status', 'existing');
+        $this->postJson(self::API.'/code/verify', ['identifier' => 'sourav@example.test', 'code' => '000000', 'device_name' => 'Phone'])
+            ->assertStatus(422)->assertJsonValidationErrors('code', 'response_schema.errors');
+        $this->postJson(self::API.'/code/verify', ['identifier' => 'sourav@example.test', 'code' => $this->knownCode('sourav@example.test'), 'device_name' => 'Phone'])
+            ->assertOk()->assertJsonPath('response_schema.data.created', false)->assertJsonPath('response_schema.data.user.own_name', 'Sourav Das');
+    }
+
+    public function test_not_an_email_or_a_mobile_number_is_refused(): void
+    {
+        $this->postJson(self::API.'/code/request', ['identifier' => 'not an address'])->assertStatus(422)->assertJsonValidationErrors('identifier', 'response_schema.errors');
+        $this->postJson(self::API.'/code/request', [])->assertStatus(422)->assertJsonValidationErrors('identifier', 'response_schema.errors');
+    }
+
+    public function test_one_token_per_device_devices_listed_and_signed_out(): void
+    {
+        $signIn = function (string $deviceId, string $name) {
+            $this->postJson(self::API.'/code/request', ['identifier' => 'devices@example.test']);
+
+            return $this->postJson(self::API.'/code/verify', ['identifier' => 'devices@example.test', 'code' => $this->knownCode('devices@example.test'), 'device_name' => $name, 'device_id' => $deviceId, 'accept_terms' => true])->json('response_schema.data.token');
+        };
+        $phone = $signIn('phone-1', 'Pixel 7');
+        $signIn('phone-1', 'Pixel 7');            // the same phone again: replaces its token
+        $tablet = $signIn('tablet-1', 'Tab S9');
+        $user = UserModel::query()->where('email', 'devices@example.test')->firstOrFail();
+        $this->assertSame(2, $user->tokens()->count());
+
+        $this->app['auth']->forgetGuards();
+        $devices = $this->withToken($tablet)->getJson(self::API.'/devices')->assertOk()->json('response_schema.data.devices');
+        $this->assertEqualsCanonicalizing(['Pixel 7', 'Tab S9'], array_column($devices, 'name'));
+        $this->assertSame('Tab S9', collect($devices)->firstWhere('this_device', true)['name']);
+
+        // Sign the phone out from the tablet; then sign the tablet out.
+        $phoneId = collect($devices)->firstWhere('name', 'Pixel 7')['id'];
+        $this->withToken($tablet)->deleteJson(self::API.'/devices/'.$phoneId)->assertOk();
+        $this->withToken($tablet)->postJson(self::API.'/logout')->assertOk();
+        $this->assertSame(0, $user->tokens()->count());
+        $this->app['auth']->forgetGuards();
+        $this->withToken($phone)->getJson(self::API.'/me')->assertUnauthorized();
+    }
+
+    public function test_the_store_reviewer_signs_in_without_a_real_code_only_while_switched_on(): void
+    {
+        $this->postJson(self::API.'/code/verify', ['identifier' => 'review@example.test', 'code' => '246810', 'device_name' => 'Reviewer'])
+            ->assertStatus(422); // off: no code was sent, so no code is right
+
+        ConfProvider::from(Module::USER_MGMT)->update(['app_review_identifier' => 'review@example.test', 'app_review_code' => '246810']);
+        ConfProvider::forget();
+        $this->postJson(self::API.'/code/request', ['identifier' => 'review@example.test'])->assertOk()->assertJsonPath('response_schema.data.cooldown_seconds', 0);
+        $this->assertSame(0, OtpAttempt::query()->where('identifier_value', 'review@example.test')->count()); // nothing sent
+        $this->postJson(self::API.'/code/verify', ['identifier' => 'review@example.test', 'code' => '111111', 'device_name' => 'Reviewer', 'accept_terms' => true])
+            ->assertStatus(422)->assertJsonValidationErrors('code', 'response_schema.errors');
+        $this->postJson(self::API.'/code/verify', ['identifier' => 'review@example.test', 'code' => '246810', 'device_name' => 'Reviewer', 'accept_terms' => true])
+            ->assertCreated();
+    }
+
+    public function test_deleting_my_account_needs_a_confirmation_and_never_removes_the_only_super_admin(): void
+    {
+        $signUp = function (string $email) {
+            $this->postJson(self::API.'/code/request', ['identifier' => $email]);
+
+            return $this->postJson(self::API.'/code/verify', ['identifier' => $email, 'code' => $this->knownCode($email), 'device_name' => 'Phone', 'accept_terms' => true])->json('response_schema.data.token');
+        };
+        // The first account on a new platform becomes its super admin.
+        $admin = $signUp('owner@example.test');
+        $this->app['auth']->forgetGuards();
+        $leaving = $signUp('leaving@example.test');
+
+        $this->withToken($leaving)->deleteJson(self::API.'/me')->assertStatus(422)->assertJsonValidationErrors('accept_terms', 'response_schema.errors');
+        // Older apps send confirm; it starts the countdown (not deleted now).
+        $this->withToken($leaving)->deleteJson(self::API.'/me', ['confirm' => true])->assertOk()
+            ->assertJsonPath('response_schema.data.days', 30);
+        $this->assertNotNull(UserModel::query()->where('email', 'leaving@example.test')->value('deletion_requested_at'));
+
+        // The platform's only super admin can't delete themselves (someone must stay in charge).
+        $this->app['auth']->forgetGuards();
+        $this->withToken($admin)->deleteJson(self::API.'/me', ['confirm' => true])->assertStatus(422);
+        $this->assertTrue(UserModel::query()->where('email', 'owner@example.test')->exists());
+    }
+
+    public function test_a_new_person_adds_their_name_after_signing_in(): void
+    {
+        $email = 'noname@example.test';
+        $this->postJson(self::API.'/code/request', ['identifier' => $email]);
+        $token = $this->postJson(self::API.'/code/verify', ['identifier' => $email, 'code' => $this->knownCode($email), 'device_name' => 'Phone', 'accept_terms' => true])
+            ->assertCreated()
+            ->assertJsonPath('response_schema.data.user.name_confirmed', false)
+            ->json('response_schema.data.token');
+
+        $this->withToken($token)->patchJson(self::API.'/me', ['name' => ' '])->assertStatus(422)->assertJsonValidationErrors('name', 'response_schema.errors');
+        $this->withToken($token)->patchJson(self::API.'/me', ['name' => 'Asha Roy'])
+            ->assertOk()
+            ->assertJsonPath('response_schema.data.user.name', 'Asha Roy')
+            ->assertJsonPath('response_schema.data.user.own_name', 'Asha Roy')
+            ->assertJsonPath('response_schema.data.user.name_confirmed', true);
+    }
+
+    public function test_settings_in_the_app_save_the_mobile_and_how_times_are_shown(): void
+    {
+        $this->seed(\Iquesters\UserManagement\Database\Seeders\UserManagementSeeder::class);
+        $email = 'settings@example.test';
+        $this->postJson(self::API.'/code/request', ['identifier' => $email]);
+        $token = $this->postJson(self::API.'/code/verify', ['identifier' => $email, 'code' => $this->knownCode($email), 'device_name' => 'Phone', 'accept_terms' => true])
+            ->assertCreated()->json('response_schema.data.token');
+
+        // The website's Settings form, the parts an app shows.
+        $ids = array_column($this->withToken($token)->getJson(self::API.'/settings')->assertOk()
+            ->assertJsonPath('response_schema.data.values.email', $email)
+            ->json('response_schema.data.form.fields'), 'id');
+        $this->assertSame(['name', 'email', 'phone_code', 'phone', 'section_time', 'timezone', 'date_format', 'clock'], $ids);
+
+        $this->withToken($token)->patchJson(self::API.'/me', ['name' => 'Asha Roy', 'phone_code' => '+91', 'phone' => '12'])
+            ->assertStatus(422)->assertJsonValidationErrors('phone', 'response_schema.errors');
+        $this->withToken($token)->patchJson(self::API.'/me', ['name' => 'Asha Roy', 'phone_code' => '+91', 'phone' => '98000 00001', 'timezone' => 'Asia/Kolkata', 'clock' => '24', 'date_format' => ''])
+            ->assertOk()->assertJsonPath('response_schema.data.user.phone', '+919800000001')
+            ->assertJsonPath('response_schema.data.user.time', ['timezone' => 'Asia/Kolkata', 'date_format' => null, 'clock' => '24']);
+        $this->withToken($token)->getJson(self::API.'/settings')
+            ->assertJsonPath('response_schema.data.values.phone', '98000 00001')
+            ->assertJsonPath('response_schema.data.values.timezone', 'Asia/Kolkata')
+            ->assertJsonPath('response_schema.data.values.clock', '24');
+
+        // Someone else's number is refused.
+        \Iquesters\Foundation\Support\UserModel::query()->create(['name' => 'Other', 'email' => 'other@example.test', 'phone' => '+919800000002', 'password' => 'x']);
+        $this->withToken($token)->patchJson(self::API.'/me', ['name' => 'Asha Roy', 'phone_code' => '+91', 'phone' => '9800000002'])
+            ->assertStatus(422)->assertJsonPath('response_schema.errors.phone.0', 'This mobile number is linked to another account.');
+    }
+
+    public function test_signed_in_calls_need_a_token(): void
+    {
+        $this->getJson(self::API.'/me')->assertUnauthorized();
+        $this->patchJson(self::API.'/me', ['name' => 'X'])->assertUnauthorized();
+        $this->postJson(self::API.'/logout')->assertUnauthorized();
+    }
+
+    public function test_google_sign_in_is_refused_while_google_is_switched_off(): void
+    {
+        $this->postJson(self::API.'/google', ['id_token' => 'x', 'device_name' => 'Phone'])->assertStatus(404);
+    }
+
+    public function test_the_sign_in_options_say_google_is_off_and_give_no_client_id(): void
+    {
+        // Anyone may ask (the sign-in screens ask before anyone is signed in).
+        $this->getJson(self::API.'/options')
+            ->assertOk()
+            ->assertJsonPath('response_schema.data.google.enabled', false)
+            ->assertJsonPath('response_schema.data.google.client_id', null);
+    }
+}

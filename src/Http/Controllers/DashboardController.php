@@ -6,11 +6,11 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Str;
 use Iquesters\Foundation\Security\TenantAuthorization;
 use Iquesters\Foundation\Support\UserModel;
 use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\Organisation\Models\Organisation;
+use Iquesters\Foundation\Support\Uid;
 
 class DashboardController extends Controller
 {
@@ -58,7 +58,7 @@ class DashboardController extends Controller
             ]);
 
             $organisation = Organisation::create([
-                'uid' => Str::ulid(),
+                'uid' => Uid::makeFor('organisations'),
                 'name' => $request->name,
                 'description' => $request->description ?? 'Organisation created by '.$user->name,
                 'status' => 'active',

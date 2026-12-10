@@ -17,7 +17,7 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class EnsureTermsAccepted
 {
-    private const OPEN_ROUTES = ['terms.accept', 'terms.accept.store', 'logout', 'ui.terms', 'ui.privacy', 'ui.help'];
+    private const OPEN_ROUTES = ['terms.accept', 'terms.accept.store', 'logout', 'ui.terms', 'ui.privacy', 'ui.help', 'account.keep', 'account.keep.store', 'account.delete.info'];
 
     public function handle(Request $request, Closure $next): Response
     {
@@ -28,6 +28,8 @@ class EnsureTermsAccepted
             || $request->expectsJson()
             || in_array($request->route()?->getName(), self::OPEN_ROUTES, true)
             || ! Terms::required()
+            // Waiting to be deleted: "Keep my account" asks for the Terms itself (EnsureAccountKept).
+            || \Iquesters\UserManagement\Support\AccountDeletion::isPending($user)
             || Terms::hasAccepted($user)) {
             return $next($request);
         }

@@ -22,8 +22,21 @@ use Iquesters\UserManagement\Services\AuthFlowStateService;
 use Iquesters\UserManagement\Services\IdentifierResolverService;
 use Iquesters\UserManagement\Services\OtpService;
 use Iquesters\UserManagement\Services\RegistrationFieldService;
-use Iquesters\UserManagement\Support\Terms;
+use Iquesters\UserManagement\Services\SignIn\SignInOutcome;
+use Iquesters\UserManagement\Services\SignIn\SignInService;
+use Iquesters\UserManagement\Support\AuthFormSchema;
 
+/**
+ * The website's sign-in page (show, country) and its older step routes.
+ *
+ * @deprecated since 2.7 for identify / sendOtp / resendOtp / verifyOtp /
+ * completeRegistration (POST auth/identify, auth/otp/send|resend|verify,
+ * auth/register/complete). New sign-in goes through /api/user-management/v1/auth/*
+ * (Api\AppAuthController). These routes stay for sites still on the older sign-in
+ * page (e.g. the alumni app) and will be removed in 3.0. They hold NO sign-in rules
+ * of their own: every decision is Services\SignIn\SignInService's, the same code the
+ * apps use; only the session at the end is theirs.
+ */
 class UnifiedAuthController extends Controller
 {
     protected const FLOW_SCOPE = 'unified_auth';
@@ -32,7 +45,8 @@ class UnifiedAuthController extends Controller
         protected AuthFlowStateService $authFlowStateService,
         protected IdentifierResolverService $identifierResolverService,
         protected OtpService $otpService,
-        protected RegistrationFieldService $registrationFieldService
+        protected RegistrationFieldService $registrationFieldService,
+        protected SignInService $signIn
     ) {}
 
     public function show(): View|RedirectResponse
@@ -40,6 +54,9 @@ class UnifiedAuthController extends Controller
         if (! $this->isUnifiedFlowEnabled()) {
             return redirect()->route('login');
         }
+
+        // The "Almost done" step's form follows the sign-up field settings, which can change any time.
+        AuthFormSchema::syncRegistrationDetails();
 
         return view('usermanagement::auth.unified-login', [
             'countryDialCodes' => $this->identifierResolverService->getCountryDialCodes(),
@@ -81,7 +98,7 @@ class UnifiedAuthController extends Controller
             ], 404);
         }
 
-        $resolved = $this->identifierResolverService->resolve(
+        $resolved = $this->signIn->resolve(
             $request->string('identifier')->toString(),
             $request->input('country_dial_code')
         );
@@ -153,9 +170,10 @@ class UnifiedAuthController extends Controller
             return $state;
         }
 
-        $response = $state['status'] === 'existing'
-            ? $this->otpService->sendLoginOtp($state['identifier_type'], $state['identifier'], $state['delivery_channel'], $request->ip(), $request->userAgent())
-            : $this->otpService->sendRegistrationOtp($state['identifier_type'], $state['identifier'], $state['delivery_channel'], $request->ip(), $request->userAgent());
+        $response = $this->signIn->sendCode(
+            $state['identifier_type'], $state['identifier'], $state['delivery_channel'],
+            $state['status'] === 'existing', $request->ip(), $request->userAgent()
+        );
 
         return response()->json($response, $response['success'] ? 200 : 422);
     }
@@ -181,9 +199,10 @@ class UnifiedAuthController extends Controller
             return $state;
         }
 
-        $response = $state['status'] === 'existing'
-            ? $this->otpService->resendLoginOtp($state['identifier_type'], $state['identifier'], $state['delivery_channel'], $request->ip(), $request->userAgent())
-            : $this->otpService->sendRegistrationOtp($state['identifier_type'], $state['identifier'], $state['delivery_channel'], $request->ip(), $request->userAgent());
+        $response = $this->signIn->sendCode(
+            $state['identifier_type'], $state['identifier'], $state['delivery_channel'],
+            $state['status'] === 'existing', $request->ip(), $request->userAgent(), resend: true
+        );
 
         return response()->json($response, $response['success'] ? 200 : 422);
     }
@@ -209,84 +228,25 @@ class UnifiedAuthController extends Controller
             return $state;
         }
 
+        $code = $request->string('otp')->toString();
+
         if ($state['status'] === 'existing') {
-            $verificationResult = $this->otpService->verifyLoginOtp(
-                $state['identifier_type'],
-                $state['identifier'],
-                $state['delivery_channel'],
-                $request->string('otp')->toString(),
-                $request->ip()
+            $outcome = $this->signIn->signInWithCode(
+                $state['identifier_type'], $state['identifier'], $state['delivery_channel'],
+                $code, $request->ip(), ! empty($state['accepted_terms'])
             );
-
-            if (! $verificationResult['success']) {
-                return response()->json($verificationResult, 422);
+            if (! $outcome->ok) {
+                return $this->refusal($outcome);
             }
 
-            $user = $verificationResult['user'];
-
-            if (! $user || ! LoginHelper::process_login($user)) {
-                Log::error('Unified auth login failed after successful OTP verification.', [
-                    'auth_method' => 'unified_auth',
-                    'operation' => 'verify_otp',
-                    'identifier_type' => $state['identifier_type'],
-                    'delivery_channel' => $state['delivery_channel'],
-                    'masked_identifier' => $state['masked_identifier'],
-                    'user_id' => $user?->id,
-                ]);
-
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Unable to complete login right now. Please try again.',
-                ], 500);
-            }
-
-            // Agreed on the first step (e.g. a new terms version): no accept page afterwards.
-            if (! empty($state['accepted_terms']) && Terms::required() && ! Terms::hasAccepted($user)) {
-                Terms::record($user);
-            }
-
-            $request->session()->regenerate();
-            $this->authFlowStateService->forgetFlowState($request, self::FLOW_SCOPE, $request->string('flow_token')->toString());
-
-            Log::info('Unified auth login session issued successfully.', [
-                'auth_method' => 'unified_auth',
-                'operation' => 'verify_otp',
-                'identifier_type' => $state['identifier_type'],
-                'delivery_channel' => $state['delivery_channel'],
-                'masked_identifier' => $state['masked_identifier'],
-                'user_id' => $user->id,
-            ]);
-
-            return response()->json([
-                'success' => true,
-                'message' => 'Logged in successfully.',
-                'redirect_url' => $this->afterSignIn($request),
-            ]);
+            return $this->startSession($request, $outcome, $state, 'verify_otp');
         }
 
-        $verificationResult = $this->otpService->verifyOtpChallenge(
-            $state['identifier_type'],
-            $state['identifier'],
-            $state['delivery_channel'],
-            $request->string('otp')->toString(),
-            $request->ip()
-        );
-
-        if (! $verificationResult['success']) {
-            return response()->json([
-                'success' => false,
-                'message' => $verificationResult['message'],
-            ], 422);
+        if ($refusal = $this->signIn->checkSignUpCode($state['identifier_type'], $state['identifier'], $state['delivery_channel'], $code, $request->ip())) {
+            return $this->refusal($refusal);
         }
 
-        if ($this->identifierResolverService->findUserByIdentifier($state['identifier_type'], $state['identifier'])) {
-            return response()->json([
-                'success' => false,
-                'message' => 'This identifier is already linked to an account.',
-            ], 422);
-        }
-
-        $fields = $this->registrationFieldService->presentableFields();
+        $fields = $this->signIn->signUpFields();
         $state['verified_at'] = now()->toDateTimeString();
         $state['otp_verified'] = true;
         $this->authFlowStateService->putFlowState(
@@ -342,22 +302,9 @@ class UnifiedAuthController extends Controller
         }
 
         // The Terms / Privacy agreement was given on the first step (kept in the flow).
-        if (Terms::required() && empty($state['accepted_terms']) && ! $request->boolean('accept_terms')) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Please agree to the Terms and conditions and the Privacy policy.',
-                'errors' => ['accept_terms' => ['Please agree to the Terms and conditions and the Privacy policy.']],
-            ], 422);
-        }
-
-        $validator = Validator::make($request->all(), $this->registrationFieldService->validationRules());
-
-        if ($validator->fails()) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Please complete the required registration fields.',
-                'errors' => $validator->errors(),
-            ], 422);
+        $accepted = ! empty($state['accepted_terms']) || $request->boolean('accept_terms');
+        if ($refusal = $this->signIn->checkSignUpDetails($request->all(), $accepted)) {
+            return $this->refusal($refusal);
         }
 
         return $this->completeRegistrationFromState($request, $state, $request->input('fields', []));
@@ -369,63 +316,67 @@ class UnifiedAuthController extends Controller
      */
     protected function completeRegistrationFromState(Request $request, array $state, array $submittedFields): JsonResponse
     {
-        if ($this->identifierResolverService->findUserByIdentifier($state['identifier_type'], $state['identifier'])) {
-            return response()->json([
-                'success' => false,
-                'message' => 'This identifier is already linked to an account.',
-            ], 422);
-        }
-
-        $meta = $this->registrationFieldService->metaPayload($submittedFields);
-        // Only a name the person typed is passed on. Without one, register_user guesses it from
-        // the email or phone and does NOT mark it as their own (name_confirmed), so forms leave
-        // "Name" for them to type. Guessing it here made the guess look typed.
-        $givenName = trim((string) ($submittedFields['name'] ?? $meta['name'] ?? ''));
-
-        $user = RegistrationHelper::register_user(
-            name: $givenName !== '' ? $givenName : null,
-            identifierType: $state['identifier_type'],
-            identifierValue: $state['identifier'],
-            password: null,
-            email_verified: $state['identifier_type'] === 'email',
-            meta: $meta
+        $outcome = $this->signIn->createAccount(
+            $state['identifier_type'],
+            $state['identifier'],
+            null,
+            $submittedFields,
+            ! empty($state['accepted_terms']) || $request->boolean('accept_terms')
         );
-
-        // Agreed on the first step (or, from an older page, with the last one): recorded now.
-        if (Terms::required() && (! empty($state['accepted_terms']) || $request->boolean('accept_terms'))) {
-            Terms::record($user);
+        if (! $outcome->ok) {
+            return $this->refusal($outcome);
         }
 
-        if ($state['identifier_type'] === 'phone' && empty($user->phone_verified_at)) {
-            $user->forceFill([
-                'phone_verified_at' => now(),
-            ])->save();
-        }
+        return $this->startSession($request, $outcome, $state, 'complete_registration');
+    }
+
+    /** The website's way of staying signed in: a session (apps get a token instead). */
+    protected function startSession(Request $request, SignInOutcome $outcome, array $state, string $operation): JsonResponse
+    {
+        $user = $outcome->user;
 
         if (! LoginHelper::process_login($user)) {
+            Log::error('Unified auth sign-in could not start a session.', [
+                'auth_method' => 'unified_auth',
+                'operation' => $operation,
+                'masked_identifier' => $state['masked_identifier'] ?? null,
+                'user_id' => $user->getKey(),
+            ]);
+
             return response()->json([
                 'success' => false,
-                'message' => 'Account created, but login could not be completed.',
+                'message' => $outcome->created
+                    ? 'Account created, but login could not be completed.'
+                    : 'Unable to complete login right now. Please try again.',
             ], 500);
         }
 
         $request->session()->regenerate();
         $this->authFlowStateService->forgetFlowState($request, self::FLOW_SCOPE, $request->string('flow_token')->toString());
 
-        Log::info('Unified auth account created and login completed.', [
+        Log::info('Unified auth sign-in completed.', [
             'auth_method' => 'unified_auth',
-            'operation' => 'complete_registration',
-            'identifier_type' => $state['identifier_type'],
-            'delivery_channel' => $state['delivery_channel'],
-            'masked_identifier' => $state['masked_identifier'],
-            'user_id' => $user->id,
+            'operation' => $operation,
+            'masked_identifier' => $state['masked_identifier'] ?? null,
+            'user_id' => $user->getKey(),
+            'created' => $outcome->created,
         ]);
 
         return response()->json([
             'success' => true,
-            'message' => 'Account created successfully.',
+            'message' => $outcome->created ? 'Account created successfully.' : 'Logged in successfully.',
             'redirect_url' => $this->afterSignIn($request),
         ]);
+    }
+
+    /** A refusal in this controller's old answer shape: {success: false, message, errors}. */
+    protected function refusal(SignInOutcome $outcome): JsonResponse
+    {
+        return response()->json([
+            'success' => false,
+            'message' => $outcome->message,
+            'errors' => $outcome->errors,
+        ], 422);
     }
 
     /**

@@ -9,11 +9,8 @@ use Illuminate\Support\Facades\Session;
 use Illuminate\Support\Facades\URL;
 use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\ConfProvider;
-use Iquesters\Foundation\Support\UserModel;
 use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Helpers\LoginHelper;
-use Iquesters\UserManagement\Helpers\RegistrationHelper;
-use Iquesters\UserManagement\Models\UserMeta;
 use Iquesters\UserManagement\Services\GoogleIdTokenVerifier;
 use Iquesters\UserManagement\Support\SafeRedirect;
 use Laravel\Socialite\Facades\Socialite;
@@ -185,42 +182,8 @@ class GoogleController extends Controller
      */
     protected function sync_google_user($googleUser): Model
     {
-        $user = UserModel::query()->firstOrNew(['email' => $googleUser->email]);
-
-        if (! $user->exists) {
-            $user = RegistrationHelper::register_user(
-                name: $googleUser->name,
-                identifierType: 'email',
-                identifierValue: $googleUser->email,
-                password: null,
-                email_verified: true,
-                // Accounts without a profile picture have no avatar; meta_value is NOT NULL.
-                meta: array_filter([
-                    'google_id' => $googleUser->id,
-                    'logo' => $googleUser->avatar,
-                ], fn ($value) => $value !== null && $value !== '')
-            );
-        } else {
-            static::logDebug('User already exists: '.$googleUser->email);
-
-            if (empty($user->name)) {
-                $user->update(['name' => $googleUser->name]);
-            }
-
-            UserMeta::updateOrCreate(
-                ['ref_parent' => $user->id, 'meta_key' => 'google_id'],
-                ['meta_value' => $googleUser->id, 'status' => 'active']
-            );
-
-            if (! empty($googleUser->avatar)) {
-                UserMeta::updateOrCreate(
-                    ['ref_parent' => $user->id, 'meta_key' => 'logo'],
-                    ['meta_value' => $googleUser->avatar, 'status' => 'active']
-                );
-            }
-        }
-
-        return $user;
+        // Shared with the app's sign-in API.
+        return \Iquesters\UserManagement\Support\GoogleAccounts::sync($googleUser);
     }
 
     /**

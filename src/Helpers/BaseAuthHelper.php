@@ -4,8 +4,8 @@ namespace Iquesters\UserManagement\Helpers;
 
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Request;
-use Illuminate\Support\Str;
 use Iquesters\UserManagement\Models\UserMeta;
+use Iquesters\Foundation\Support\Uid;
 
 abstract class BaseAuthHelper
 {
@@ -14,7 +14,7 @@ abstract class BaseAuthHelper
      */
     protected static function generate_uid(): string
     {
-        return Str::ulid();
+        return Uid::make();
     }
 
     /**

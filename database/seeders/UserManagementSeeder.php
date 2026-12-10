@@ -5,11 +5,11 @@ namespace Iquesters\UserManagement\Database\Seeders;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
-use Illuminate\Support\Str;
 use Iquesters\Foundation\Database\Seeders\BaseSeeder;
 use Iquesters\Foundation\Http\Middleware\EnsureAdmin;
 use Iquesters\Foundation\Models\Module;
 use Spatie\Permission\Models\Role;
+use Iquesters\Foundation\Support\Uid;
 
 /**
  * Seeder for the User Management module
@@ -386,7 +386,7 @@ class UserManagementSeeder extends BaseSeeder
         DB::table('form_schemas')->updateOrInsert(
             ['slug' => 'login-with-password'],
             [
-                'uid' => $existing->uid ?? (string) Str::ulid(),
+                'uid' => $existing->uid ?? Uid::make(),
                 'name' => 'Login',
                 'description' => 'Classic email/password login form',
                 'schema' => json_encode([
@@ -601,6 +601,61 @@ class UserManagementSeeder extends BaseSeeder
             ],
         ]);
 
+        // Ask for the password again before a sensitive page (/confirm-password).
+        // ConfirmablePasswordController::store answers JSON with redirect_url.
+        $this->upsertFormSchema('password-confirm-form', 'Confirm password', 'Confirm your password before a sensitive page', [
+            'endpoint' => '/confirm-password',
+            'method' => 'POST',
+            'allowCancel' => false,
+            'modes' => ['edit' => ['allowCancel' => false]],
+            'defaultFieldSize' => 12,
+            'submitButtonLabel' => 'Confirm',
+            'fields' => [
+                [
+                    'id' => 'password',
+                    'label' => 'Password',
+                    'type' => 'password',
+                    'required' => true,
+                    'autocomplete' => 'current-password',
+                    'autofocus' => true,
+                ],
+            ],
+        ]);
+
+        // Send the email verification link again (verify-email page). Only a button.
+        $this->upsertFormSchema('verification-send-form', 'Resend verification email', 'Send the email verification link again', [
+            'endpoint' => '/email/verification-notification',
+            'method' => 'POST',
+            'allowCancel' => false,
+            'modes' => ['edit' => ['allowCancel' => false]],
+            'defaultFieldSize' => 12,
+            'submitButtonLabel' => 'Resend verification email',
+            'fields' => [],
+        ]);
+
+        // Sign out (verify-email and accept-terms pages). Only a button;
+        // AuthenticatedSessionController::destroy answers JSON with redirect_url.
+        $this->upsertFormSchema('logout-form', 'Sign out', 'Sign out of this browser', [
+            'endpoint' => '/logout',
+            'method' => 'POST',
+            'allowCancel' => false,
+            'modes' => ['edit' => ['allowCancel' => false]],
+            'defaultFieldSize' => 12,
+            'submitButtonLabel' => 'Sign out',
+            'disableSnackbar' => true,
+            'fields' => [],
+            'actions' => [
+                [
+                    'type' => 'submit',
+                    'route' => '#',
+                    'text' => 'Sign out',
+                    'element' => ['type' => 'button', 'color' => 'secondary', 'variant' => 'outline', 'size' => 'sm'],
+                    'align' => 'end',
+                    'row' => 0,
+                ],
+            ],
+        ]);
+
         $this->upsertFormSchema('password_reset_link-form', 'Forgot Password', 'Request a password reset link by email', [
             'endpoint' => '/forgot-password',
             'method' => 'POST',
@@ -682,8 +737,11 @@ class UserManagementSeeder extends BaseSeeder
         // page's JS to branch on (show password vs OTP panel), not a
         // redirect_url the engine could act on by itself — wired via the
         // lab-form:submitted event instead of the engine's defaults.
+        // The same sign-in routes as the apps (/api/user-management/v1/auth/*, one shared
+        // SignInService); from this site's own pages they sign in with a session. The older
+        // /auth/identify, /auth/otp/* routes are deprecated (kept for older pages until 3.0).
         $identifyCommon = [
-            'endpoint' => '/auth/identify',
+            'endpoint' => '/api/user-management/v1/auth/identify',
             'method' => 'POST',
             'allowCancel' => false,
             'modes' => [
@@ -765,14 +823,13 @@ class UserManagementSeeder extends BaseSeeder
         ]);
 
         // Verify-OTP is its own schema/card, deliberately separate from the
-        // two identify tabs above — flow_token/identifier_type/identifier/
-        // delivery_channel are carried as hidden fields, populated by JS
-        // from the identify step's response (VerifyIdentifierOtpRequest
-        // requires all four alongside otp). Send/Resend stay custom buttons
+        // two identify tabs above — identifier and accept_terms are carried as
+        // hidden fields, filled by JS from the identify step (the API is
+        // stateless: no flow token). Send/Resend stay custom buttons
         // outside this form — their auto-trigger/cooldown behavior doesn't
         // map onto the generic submit-button engine.
         $this->upsertFormSchema('unified-verify-otp', 'Unified Sign-in — Verify OTP', 'Identifier-first login/registration OTP verification step', [
-            'endpoint' => '/auth/otp/verify',
+            'endpoint' => '/api/user-management/v1/auth/code/verify',
             'method' => 'POST',
             'allowCancel' => false,
             'modes' => [
@@ -782,12 +839,11 @@ class UserManagementSeeder extends BaseSeeder
             'submitButtonLabel' => 'Continue',
             'disableSnackbar' => true,
             'fields' => [
-                ['id' => 'flow_token', 'type' => 'hidden', 'required' => true],
-                ['id' => 'identifier_type', 'type' => 'hidden', 'required' => true],
+                // Filled by the page from the first step: who, and whether they agreed to the Terms.
                 ['id' => 'identifier', 'type' => 'hidden', 'required' => true],
-                ['id' => 'delivery_channel', 'type' => 'hidden', 'required' => true],
+                ['id' => 'accept_terms', 'type' => 'hidden', 'required' => false],
                 [
-                    'id' => 'otp',
+                    'id' => 'code',
                     'label' => 'Code',
                     'type' => 'text',
                     'required' => true,
@@ -804,6 +860,9 @@ class UserManagementSeeder extends BaseSeeder
                 ],
             ],
         ]);
+
+        // A new account's sign-up fields ("Almost done"), built from the registration_fields settings.
+        \Iquesters\UserManagement\Support\AuthFormSchema::syncRegistrationDetails();
 
         // The unified flow's password step for an already-identified,
         // already-has-a-password account. Posts to the same /login as
@@ -917,7 +976,7 @@ class UserManagementSeeder extends BaseSeeder
                         ['value' => 'unknown', 'label' => 'Unknown'],
                     ],
                 ],
-                ['id' => 'email', 'label' => 'Email', 'type' => 'email', 'readonly' => true],
+                ['id' => 'email', 'label' => 'Email', 'type' => 'email', 'readonly' => true, 'helperText' => 'To add or change it, use Sign-in details: a code is sent to it first.'],
                 ['id' => 'email_status', 'label' => 'Email verification', 'type' => 'text', 'display' => 'badge', 'showIn' => ['view']],
                 // Mobile: the country code and the number, as on every other form. Saving it makes it
                 // theirs (forms prefill it); a new number is verified once they sign in with it by code.
@@ -1040,29 +1099,65 @@ class UserManagementSeeder extends BaseSeeder
             'actions' => $submit('Set password'),
         ]);
 
-        // Sent as POST + _method=DELETE: the JSON client sends no body with DELETE.
-        $deleteCommon = [
+        // Delete my account (Settings): the Terms box, then a countdown (Support\AccountDeletion),
+        // like Wiimo. Sent as POST + _method=DELETE: the JSON client sends no body with DELETE.
+        $deleteAccount = [
             'endpoint' => '/profile',
             'method' => 'POST',
             'allowCancel' => false,
             'modes' => ['edit' => ['allowCancel' => false]],
-            'defaultFieldSize' => 'auto',
-            'submitButtonLabel' => 'Delete my account',
-            'actions' => $submit('Delete my account', 'danger'),
-        ];
-        $methodField = ['id' => '_method', 'type' => 'hidden', 'default' => 'DELETE'];
-
-        $this->upsertFormSchema('user-delete-account', 'Delete Account', 'Delete the signed-in user\'s account (confirm with password)', $deleteCommon + [
+            'defaultFieldSize' => 12,
+            'submitButtonLabel' => 'Delete account',
+            'actions' => $submit('Delete account', 'danger'),
             'fields' => [
-                $methodField,
-                ['id' => 'password', 'label' => 'Enter your password to confirm', 'type' => 'password', 'required' => true, 'autocomplete' => 'current-password'],
+                ['id' => '_method', 'type' => 'hidden', 'default' => 'DELETE'],
+                \Iquesters\UserManagement\Support\Terms::field(),
             ],
+        ];
+        $this->upsertFormSchema('user-delete-account', 'Delete Account', 'Delete the signed-in user\'s account: the Terms box, then a countdown that can be stopped', $deleteAccount);
+        // @deprecated since 2.8: the same form (there is no password or email to type any more); kept for pages that name it.
+        $this->upsertFormSchema('user-delete-account-email', 'Delete Account', 'Same as user-delete-account (deprecated)', $deleteAccount);
+
+        // An account waiting to be deleted (/account/keep): the Terms box + "Keep my account".
+        $this->upsertFormSchema('account-keep', 'Keep my account', 'Stop an account\'s deletion: the Terms box, then Keep my account', [
+            'endpoint' => '/account/keep',
+            'method' => 'POST',
+            'allowCancel' => false,
+            'modes' => ['edit' => ['allowCancel' => false]],
+            'defaultFieldSize' => 12,
+            'submitButtonLabel' => 'Keep my account',
+            'fields' => [\Iquesters\UserManagement\Support\Terms::field()],
         ]);
 
-        $this->upsertFormSchema('user-delete-account-email', 'Delete Account', 'Delete the account of a user without a password (confirm with email)', $deleteCommon + [
+        // Settings → Sign-in details (Support\AccountMerge, AccountContactController): add or change
+        // the email or mobile, proved by a code; another account's: combine the two.
+        $contactCommon = [
+            'method' => 'POST',
+            'allowCancel' => false,
+            'modes' => ['edit' => ['allowCancel' => false]],
+            'defaultFieldSize' => 12,
+        ];
+        $this->upsertFormSchema('account-contact', 'Add or change email or mobile', 'A new email address or mobile number for the signed-in account: a code is sent to it', $contactCommon + [
+            'endpoint' => '/settings/contact/code',
+            'submitButtonLabel' => 'Send code',
             'fields' => [
-                $methodField,
-                ['id' => 'confirm_email', 'label' => 'Type your email address to confirm', 'type' => 'email', 'required' => true, 'autocomplete' => 'off'],
+                ['id' => 'identifier', 'label' => 'New email address or mobile number', 'type' => 'text', 'required' => true, 'autocomplete' => 'off', 'placeholder' => 'you@example.com or 98000 00001', 'helperText' => 'We send a 6-digit code to it (a mobile number gets it on WhatsApp). Nothing changes until you type it.'],
+            ],
+        ]);
+        $this->upsertFormSchema('account-contact-verify', 'Confirm email or mobile', 'The code sent to the new email address or mobile number', $contactCommon + [
+            'endpoint' => '/settings/contact/verify',
+            'submitButtonLabel' => 'Confirm',
+            'fields' => [
+                ['id' => 'code', 'label' => 'Code', 'type' => 'text', 'required' => true, 'autocomplete' => 'one-time-code', 'inputmode' => 'numeric', 'maxLength' => 12, 'placeholder' => '6-digit code'],
+            ],
+        ]);
+        $this->upsertFormSchema('account-merge', 'Combine accounts', 'Combine another account of the person into the signed-in one', $contactCommon + [
+            'endpoint' => '/settings/contact/merge',
+            'submitButtonLabel' => 'Combine accounts',
+            'fields' => [
+                array_merge(\Iquesters\UserManagement\Support\Terms::field(), [
+                    'label' => 'I understand my two accounts will be combined for good, and I agree to the Terms and conditions and the Privacy policy',
+                ]),
             ],
         ]);
     }
@@ -1377,7 +1472,7 @@ class UserManagementSeeder extends BaseSeeder
         DB::table('form_schemas')->updateOrInsert(
             ['slug' => $slug],
             [
-                'uid' => $existing->uid ?? (string) Str::ulid(),
+                'uid' => $existing->uid ?? Uid::make(),
                 'name' => $name,
                 'description' => $description,
                 'schema' => json_encode($schema, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
