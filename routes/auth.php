@@ -26,6 +26,11 @@ Route::middleware('web')->group(function () {
     // How to delete an account (public: the app stores ask for it). Signed in: to Settings.
     Route::get('delete-account', [AccountDeletionController::class, 'info'])->name('account.delete.info');
 
+    // A profile picture for the apps and the attendee website (no session there): only through
+    // the signed link the sign-in API gives (User::pictureUrl), so names can't be tried.
+    Route::get('/profile-picture/{filename}/shared', [MediaController::class, 'picture'])
+        ->where('filename', '[A-Za-z0-9._-]+')->middleware('signed')->name('profile.picture.shared');
+
     Route::middleware('guest')->group(function () {
 
         Route::get('/setup', [SetupController::class, 'show'])->name('ui.setup');

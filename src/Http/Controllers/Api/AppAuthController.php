@@ -570,6 +570,8 @@ class AppAuthController extends Controller
             'email_verified' => ! empty($user->email_verified_at),
             'phone' => $user->phone,
             'phone_verified' => ! empty($user->phone_verified_at),
+            // Their picture (uploaded, else the one Google shares); null: the initial is shown.
+            'picture' => method_exists($user, 'pictureUrl') ? $user->pictureUrl() : null,
             'name_confirmed' => NameConfirmation::isConfirmed($user),
             'terms_accepted' => ! Terms::required() || Terms::hasAccepted($user),
             // Waiting to be deleted: the app shows only "Keep my account" until they choose.

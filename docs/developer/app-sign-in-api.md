@@ -47,9 +47,10 @@ The same accounts, codes and rules as the website's sign-in, without a browser s
    ```json
    {"token": "12|abc…", "token_type": "Bearer", "created": true, "deletion_cancelled": false,
     "user": {"uid": "…", "name": "Pritam", "own_name": null, "email": "…", "email_verified": true,
-             "phone": null, "phone_verified": false, "name_confirmed": false, "terms_accepted": true,
+             "phone": null, "phone_verified": false, "picture": null, "name_confirmed": false, "terms_accepted": true,
              "deletion_pending": false, "delete_after": null}}
    ```
+   `picture`: the person's picture, the one they uploaded (a signed link, `profile.picture.shared`, that works without a session) else the one Google shared; `null` when there is none (show the initial).
    `201` when the account was just made, `200` when signing in. A wrong or expired code: `422` with `response_schema.errors.code`.
 
 ## Sign in with Google

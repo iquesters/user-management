@@ -119,13 +119,34 @@ trait HasUserManagement
             return route('profile.picture', ['filename' => $file]);
         }
 
-        $providerPicture = $this->getMeta('logo');
-        if (is_string($providerPicture) && str_starts_with($providerPicture, 'https://')) {
+        if ($providerPicture = $this->providerPictureUrl()) {
             return $providerPicture;
         }
 
         $initial = mb_strtoupper(mb_substr(trim((string) $this->name) ?: '?', 0, 1));
 
         return 'https://placehold.co/400x400/faf3e0/d72638/png?text='.rawurlencode($initial);
+    }
+
+    /**
+     * The user's picture for the apps and other sites without a session here (the sign-in API):
+     * the uploaded one (a signed link), else the sign-in provider's; null when there is none
+     * (they show the initial).
+     */
+    public function pictureUrl(): ?string
+    {
+        if ($file = $this->profilePictureFile()) {
+            return \Illuminate\Support\Facades\URL::signedRoute('profile.picture.shared', ['filename' => $file]);
+        }
+
+        return $this->providerPictureUrl();
+    }
+
+    /** The picture the sign-in provider shared (Google), when it is a safe https link. */
+    private function providerPictureUrl(): ?string
+    {
+        $picture = $this->getMeta('logo');
+
+        return is_string($picture) && str_starts_with($picture, 'https://') ? $picture : null;
     }
 }
