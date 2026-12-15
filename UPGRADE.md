@@ -1,5 +1,15 @@
 # Upgrading iquesters/user-management
 
+## Unreleased (the shared sign-in API)
+
+- **The website signs in through `/api/user-management/v1/auth/*`.** A request counts as the
+  website only when its host is in Sanctum's stateful list (`sanctum.stateful`; by default
+  `APP_URL`'s host and localhost). A site opened at another address (e.g. `www.` while `APP_URL`
+  has none, or a second domain) must add it: `SANCTUM_STATEFUL_DOMAINS=example.com,www.example.com`.
+  Otherwise the code step says "Signing in from this address is not set up" and logs the host.
+- With reCAPTCHA on, the website's first sign-in step must pass it again (as before this
+  change), and a code is sent only for the email or mobile that step checked.
+
 ## 2.6 → 2.7
 
 - **The auth pages render form schemas by default** (`auth_form_type` default `schema`, was

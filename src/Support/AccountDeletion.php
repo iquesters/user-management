@@ -174,38 +174,52 @@ class AccountDeletion
 
     /**
      * Wipe every account whose wait is over. One still blocked (e.g. a payment being
-     * checked) waits for the next run.
+     * checked) waits for the next run. Each account on its own: one that fails is logged
+     * and listed under failed, and the others are still deleted. One whose owner chose
+     * Keep my account meanwhile is left alone (checked again, locked, just before wiping).
      *
-     * @return array{deleted: array<int, int>, waiting: array<int, array<int, string>>}
+     * @return array{deleted: array<int, int>, waiting: array<int, array<int, string>>, failed: array<int, string>}
      */
     public static function deleteDue(bool $dryRun = false): array
     {
-        $result = ['deleted' => [], 'waiting' => []];
+        $result = ['deleted' => [], 'waiting' => [], 'failed' => []];
         foreach (self::due()->orderBy('id')->get() as $user) {
-            if ($blockers = self::blockers($user)) {
-                $result['waiting'][(int) $user->getKey()] = $blockers;
-                Log::warning('Account deletion waits: something is unsettled', ['user_id' => $user->getKey(), 'blockers' => $blockers]);
+            $id = (int) $user->getKey();
+            try {
+                if ($blockers = self::blockers($user)) {
+                    $result['waiting'][$id] = $blockers;
+                    Log::warning('Account deletion waits: something is unsettled', ['user_id' => $id, 'blockers' => $blockers]);
 
-                continue;
+                    continue;
+                }
+                if ($dryRun || self::erase($user, true)) {
+                    $result['deleted'][] = $id;
+                }
+            } catch (\Throwable $e) {
+                $result['failed'][$id] = $e->getMessage();
+                Log::error('Account deletion failed; the others carry on', ['user_id' => $id, 'error' => $e->getMessage()]);
             }
-            if (! $dryRun) {
-                self::erase($user);
-            }
-            $result['deleted'][] = (int) $user->getKey();
         }
 
         return $result;
     }
 
-    /** Wipe the person now (the wait is over): see the class comment. */
-    public static function erase(Model $user): void
+    /**
+     * Wipe the person now (the wait is over): see the class comment. With $onlyIfDue, the
+     * account is read again under a lock first and left alone (false) unless it is still
+     * waiting to be deleted and its wait is over.
+     */
+    public static function erase(Model $user, bool $onlyIfDue = false): bool
     {
         $email = (string) ($user->email ?? '');
         $lastEmail = AccountEmails::valuesFor($user);
         $picture = UserMeta::query()->where('ref_parent', $user->getKey())->where('meta_key', 'profile_picture')->value('meta_value');
 
-        DB::transaction(function () use ($user) {
+        $erased = DB::transaction(function () use ($user, $onlyIfDue) {
             $id = (int) $user->getKey();
+            if ($onlyIfDue && ! self::due()->whereKey($id)->lockForUpdate()->exists()) {
+                return false;
+            }
             $identifiers = array_values(array_filter([$user->email ?? null, $user->phone ?? null]));
 
             AccountLifecycle::erase($id);
@@ -237,7 +251,14 @@ class AccountDeletion
             }
             $user->forceFill($columns)->save();
             UserMeta::create(['ref_parent' => $id, 'meta_key' => 'account_deleted_at', 'meta_value' => now()->toIso8601String(), 'status' => 'active']);
+
+            return true;
         });
+        if (! $erased) {
+            Log::info('Account deletion skipped: no longer waiting to be deleted', ['user_id' => $user->getKey()]);
+
+            return false;
+        }
 
         if ($picture) {
             try {
@@ -248,5 +269,7 @@ class AccountDeletion
         }
         AccountEmails::deliver(AccountEmails::DELETED, $email, $lastEmail, null);
         Log::info('Account deleted', ['user_id' => $user->getKey()]);
+
+        return true;
     }
 }

@@ -13,6 +13,7 @@ use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\System\Http\ApiResponse;
 use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Helpers\LoginHelper;
+use Iquesters\UserManagement\Rules\RecaptchaRule;
 use Iquesters\UserManagement\Services\SignIn\SignInOutcome;
 use Iquesters\UserManagement\Services\SignIn\SignInService;
 use Iquesters\UserManagement\Support\AccountDeletion;
@@ -47,10 +48,18 @@ use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
  * One token per device: signing in again on the same device_id replaces its old token.
  * App store review: settings app_review_identifier + app_review_code sign in without a
  * real code (off when empty).
+ *
+ * reCAPTCHA (setting recaptcha.enabled): the website's identify step sends a token (action
+ * unified_identify) and must pass it; the website may then ask for a code only for the
+ * email or mobile that step checked (kept in the session). Apps have no reCAPTCHA: they
+ * rely on the per-IP limits and each address's code cooldown (OtpService).
  */
 class AppAuthController extends Controller
 {
     use Loggable;
+
+    /** Session key: the email or mobile the website's identify step checked. */
+    private const IDENTIFIED = 'auth_identified';
 
     public function __construct(private SignInService $signIn) {}
 
@@ -78,7 +87,17 @@ class AppAuthController extends Controller
     public function identify(Request $request): JsonResponse
     {
         $request->validate(['identifier' => ['required', 'string', 'max:255'], 'country_dial_code' => ['nullable', 'string', 'max:6']]);
+        $website = $this->fromWebsite($request);
+        if ($website && $this->recaptchaOn()) {
+            $request->validate(
+                ['recaptcha_token' => ['required', 'string', new RecaptchaRule('unified_identify', 0.5)]],
+                ['recaptcha_token.required' => 'Security verification failed. Please reload the page and try again.']
+            );
+        }
         $resolved = $this->resolve($request);
+        if ($website) {
+            $request->session()->put(self::IDENTIFIED, $resolved['normalized_identifier']);
+        }
         $user = $resolved['user'];
         $passwordEmail = $user && $resolved['identifier_type'] === 'email' && ! empty($user->password) ? $user->email : null;
 
@@ -98,6 +117,13 @@ class AppAuthController extends Controller
             'resend' => ['nullable', 'boolean'],
         ]);
         $resolved = $this->resolve($request);
+        // The website: only for the email or mobile its identify step checked (reCAPTCHA).
+        if ($this->fromWebsite($request) && $this->recaptchaOn()
+            && $request->session()->get(self::IDENTIFIED) !== $resolved['normalized_identifier']) {
+            $message = 'Please start again with your email or mobile number.';
+
+            return ApiResponse::validationError(['identifier' => [$message]], $message);
+        }
         $status = $resolved['user'] ? 'existing' : 'new';
         $base = $this->describe($resolved);
 
@@ -118,6 +144,7 @@ class AppAuthController extends Controller
     /** Step 2: check the code; the account is made on first sign-in. Returns the device's token. */
     public function verifyCode(Request $request): JsonResponse
     {
+        $this->refuseBrowserOutsideStatefulList($request);
         $request->validate([
             'identifier' => ['required', 'string', 'max:255'],
             'country_dial_code' => ['nullable', 'string', 'max:6'],
@@ -138,8 +165,15 @@ class AppAuthController extends Controller
         $accepted = $request->boolean('accept_terms');
         $review = $this->signIn->isReviewLogin($identifier);
 
-        if ($review && ! $this->signIn->isReviewCode($code)) {
-            return $this->refused('That code is not right.', 'code');
+        if ($review) {
+            if ($this->signIn->reviewCodeLocked()) {
+                return $this->refused('Too many wrong codes. Try again in an hour.', 'code');
+            }
+            if (! $this->signIn->isReviewCode($code)) {
+                $this->signIn->recordReviewCodeMiss();
+
+                return $this->refused('That code is not right.', 'code');
+            }
         }
 
         if ($resolved['user']) {
@@ -501,6 +535,30 @@ class AppAuthController extends Controller
      * A page of this website (Sanctum's stateful middleware started a session for it,
      * with the CSRF check): it signs in with a session, not a token.
      */
+    /**
+     * A browser page (Origin or Referer sent) that Sanctum doesn't count as this website (its
+     * host isn't in sanctum.stateful, e.g. www. while APP_URL has none) would be asked for an
+     * app's device_name: say what is wrong instead, and log it for the site's admin.
+     */
+    private function refuseBrowserOutsideStatefulList(Request $request): void
+    {
+        if ($this->fromWebsite($request) || $request->filled('device_name')
+            || (! $request->headers->has('origin') && ! $request->headers->has('referer'))) {
+            return;
+        }
+        static::logWarning('Website sign-in from a host outside Sanctum\'s stateful list: add it to SANCTUM_STATEFUL_DOMAINS', [
+            'origin' => $request->headers->get('origin'), 'referer' => $request->headers->get('referer'),
+        ]);
+        $message = 'Signing in from this address is not set up. Please open the site at its main address and try again.';
+
+        abort(ApiResponse::validationError(['identifier' => [$message]], $message));
+    }
+
+    private function recaptchaOn(): bool
+    {
+        return (bool) (ConfProvider::from(Module::USER_MGMT)->recaptcha->enabled ?? false);
+    }
+
     private function fromWebsite(Request $request): bool
     {
         return $request->hasSession() && EnsureFrontendRequestsAreStateful::fromFrontend($request);

@@ -4,6 +4,7 @@ namespace Iquesters\UserManagement\Tests\Feature;
 
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Http;
 use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\Support\UserModel;
@@ -90,6 +91,55 @@ class WebSignInApiTest extends TestCase
         $this->fromSite()->postJson(self::API.'/code/verify', ['identifier' => 'arka@example.test', 'code' => $this->knownCode('arka@example.test')])
             ->assertOk()->assertJsonPath('response_schema.data.created', false);
         $this->assertAuthenticatedAs(UserModel::query()->where('email', 'arka@example.test')->firstOrFail());
+    }
+
+    /** reCAPTCHA on: Google's answer is faked (a good token scores 0.9, any other is refused). */
+    private function recaptchaOn(): void
+    {
+        ConfProvider::from(Module::USER_MGMT)->update(['recaptcha' => ['enabled' => true, 'site_key' => 'site', 'secret_key' => 'secret']]);
+        Http::fake(['www.google.com/recaptcha/*' => function ($request) {
+            return $request['response'] === 'good-token'
+                ? Http::response(['success' => true, 'score' => 0.9, 'action' => 'unified_identify'])
+                : Http::response(['success' => false, 'error-codes' => ['invalid-input-response']]);
+        }]);
+    }
+
+    public function test_with_recaptcha_on_the_website_must_pass_it_before_identify_and_sending_a_code(): void
+    {
+        $this->recaptchaOn();
+
+        // No token, or a bad one: refused, and nothing is told about the address.
+        $this->fromSite()->postJson(self::API.'/identify', ['identifier' => 'nila@example.test'])
+            ->assertStatus(422)->assertJsonPath('response_schema.data', null);
+        $this->fromSite()->postJson(self::API.'/identify', ['identifier' => 'nila@example.test', 'recaptcha_token' => 'bot'])
+            ->assertStatus(422);
+
+        // A code without a checked identify first: refused, nothing sent.
+        $this->fromSite()->postJson(self::API.'/code/request', ['identifier' => 'nila@example.test'])->assertStatus(422);
+        $this->assertSame(0, OtpAttempt::query()->count());
+
+        // Passed: identify answers, then a code for that address only.
+        $this->fromSite()->postJson(self::API.'/identify', ['identifier' => 'Nila@Example.test', 'recaptcha_token' => 'good-token'])
+            ->assertOk()->assertJsonPath('response_schema.data.status', 'new');
+        $this->fromSite()->postJson(self::API.'/code/request', ['identifier' => 'other@example.test'])->assertStatus(422);
+        $this->fromSite()->postJson(self::API.'/code/request', ['identifier' => 'nila@example.test'])->assertOk();
+        $this->assertSame(1, OtpAttempt::query()->where('identifier_value', 'nila@example.test')->count());
+    }
+
+    public function test_with_recaptcha_on_apps_sign_in_as_before(): void
+    {
+        $this->recaptchaOn();
+
+        $this->postJson(self::API.'/identify', ['identifier' => 'arka@example.test'])->assertOk();
+        $this->postJson(self::API.'/code/request', ['identifier' => 'arka@example.test'])->assertOk();
+    }
+
+    public function test_a_page_on_a_host_outside_sanctums_list_is_told_what_is_wrong(): void
+    {
+        $this->withHeaders(['Origin' => 'https://www.not-this-site.test', 'Referer' => 'https://www.not-this-site.test/auth/unified'])
+            ->postJson(self::API.'/code/verify', ['identifier' => 'nila@example.test', 'code' => '123456'])
+            ->assertStatus(422)
+            ->assertJsonPath('response_schema.errors.identifier.0', 'Signing in from this address is not set up. Please open the site at its main address and try again.');
     }
 
     public function test_an_app_still_needs_a_device_name(): void

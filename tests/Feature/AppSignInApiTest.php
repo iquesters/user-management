@@ -9,6 +9,7 @@ use Iquesters\Foundation\Support\UserModel;
 use Iquesters\UserManagement\Models\OtpAttempt;
 use Iquesters\UserManagement\Support\NameConfirmation;
 use Iquesters\UserManagement\Support\Terms;
+use Iquesters\UserManagement\Services\SignIn\SignInService;
 use Iquesters\UserManagement\Tests\TestCase;
 
 /** Sign-in for apps: /api/user-management/v1/auth/… returns a token per device. */
@@ -122,6 +123,24 @@ class AppSignInApiTest extends TestCase
             ->assertStatus(422)->assertJsonValidationErrors('code', 'response_schema.errors');
         $this->postJson(self::API.'/code/verify', ['identifier' => 'review@example.test', 'code' => '246810', 'device_name' => 'Reviewer', 'accept_terms' => true])
             ->assertCreated();
+    }
+
+    public function test_the_review_code_closes_after_a_few_wrong_tries_from_any_ip(): void
+    {
+        ConfProvider::from(Module::USER_MGMT)->update(['app_review_identifier' => 'review@example.test', 'app_review_code' => '246810']);
+        ConfProvider::forget();
+        $try = fn (string $code, string $ip) => $this->withServerVariables(['REMOTE_ADDR' => $ip])
+            ->postJson(self::API.'/code/verify', ['identifier' => 'review@example.test', 'code' => $code, 'device_name' => 'Reviewer', 'accept_terms' => true]);
+
+        foreach (range(1, SignInService::REVIEW_CODE_TRIES) as $i) {
+            $try('11111'.$i, '10.0.0.'.$i)->assertStatus(422);
+        }
+        // Closed, even to the right code, from a new IP.
+        $try('246810', '10.0.1.1')->assertStatus(422)
+            ->assertJsonPath('response_schema.errors.code.0', 'Too many wrong codes. Try again in an hour.');
+
+        $this->travel(61)->minutes();
+        $try('246810', '10.0.1.1')->assertCreated();
     }
 
     public function test_deleting_my_account_needs_a_confirmation_and_never_removes_the_only_super_admin(): void

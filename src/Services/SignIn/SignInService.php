@@ -2,6 +2,8 @@
 
 namespace Iquesters\UserManagement\Services\SignIn;
 
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Validator;
 use Iquesters\Foundation\Enums\Module;
@@ -211,6 +213,28 @@ class SignInService
     public function isReviewCode(string $code): bool
     {
         return hash_equals((string) ConfProvider::from(Module::USER_MGMT)->app_review_code, $code);
+    }
+
+    /**
+     * The review code has no real code's limits (OtpService), so wrong guesses are counted
+     * for the review sign-in itself, from every IP together: after REVIEW_CODE_TRIES in an
+     * hour it is closed, even to the right code, until the hour is over.
+     */
+    public const REVIEW_CODE_TRIES = 5;
+
+    private const REVIEW_CODE_KEY = 'auth:review-code-misses';
+
+    public function reviewCodeLocked(): bool
+    {
+        return RateLimiter::tooManyAttempts(self::REVIEW_CODE_KEY, self::REVIEW_CODE_TRIES);
+    }
+
+    public function recordReviewCodeMiss(): void
+    {
+        RateLimiter::hit(self::REVIEW_CODE_KEY, 3600);
+        if ($this->reviewCodeLocked()) {
+            Log::warning('The store review sign-in is closed for an hour: too many wrong codes');
+        }
     }
 
     /** Agreed to the Terms on the first step: recorded (once) now that they're in. */

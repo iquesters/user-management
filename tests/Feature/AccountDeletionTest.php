@@ -210,6 +210,38 @@ class AccountDeletionTest extends TestCase
         AccountLifecycle::eraser('test-records', fn () => null);
     }
 
+    public function test_one_account_that_fails_does_not_stop_the_others_and_a_kept_account_is_left_alone(): void
+    {
+        $first = $this->pending();
+        $second = $this->makeUser('user', ['name' => 'Bina Das', 'email' => 'bina@example.test']);
+        AccountDeletion::request($second);
+        AccountLifecycle::eraser('test-records', function (int $id) use ($first) {
+            if ($id === (int) $first->id) {
+                throw new \RuntimeException('a module could not erase');
+            }
+        });
+
+        try {
+            $this->travel(31)->days();
+            // The first fails (lower id, tried first): the second is still deleted, and it shows.
+            $this->artisan('user-management:delete-accounts')
+                ->expectsOutputToContain("User {$first->id} could not be deleted: a module could not erase")
+                ->expectsOutputToContain('Deleted 1 account')
+                ->assertFailed();
+            $this->assertSame('asha@example.test', $first->fresh()->email, 'rolled back, tried again next run');
+            $this->assertSame(AccountDeletion::STATUS_DELETED, $second->fresh()->status);
+
+            // Kept meanwhile (the job had already read the list): left alone.
+            $stale = $first->fresh();
+            AccountLifecycle::eraser('test-records', fn () => null);
+            AccountDeletion::cancel($stale);
+            $this->assertFalse(AccountDeletion::erase($stale, true));
+            $this->assertSame('asha@example.test', $first->fresh()->email);
+        } finally {
+            AccountLifecycle::eraser('test-records', fn () => null);
+        }
+    }
+
     public function test_the_public_page_says_how_and_leads_signed_in_people_to_settings(): void
     {
         $this->get('/delete-account')->assertOk()->assertSee('Delete your account')->assertSee('After 30 days');

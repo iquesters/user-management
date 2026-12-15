@@ -34,6 +34,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 - **Every auth form is a form schema; the auth pages render form schemas by default** (`auth_form_type` default `schema`, was `classic`). New schemas: `password-confirm-form` (Confirm password), `verification-send-form` and `logout-form` (Verify email; Sign out also on Accept terms), and `unified-register-details` (the unified sign-in's "Almost done" step, which was a form built in JavaScript; now built from the `registration_fields` settings by `AuthFormSchema::syncRegistrationDetails()`, on seeding and when the sign-in page opens). `ConfirmablePasswordController::store`, `EmailVerificationNotificationController::store` and logout answer JSON (`redirect_url`) to those forms. `code/verify` also reads the sign-up fields as `meta` (how that form sends them) and then names refused ones `meta.x`, so each shows under its field. A site that set `auth_form_type` keeps its value. **Run `php artisan user-management:seed`.**
 - Google sign-in's find-or-create rules moved to `Support\GoogleAccounts`, shared by the website (One Tap, redirect) and the app; behaviour unchanged.
 
+### Fixed (review of #30, issue #31)
+
+- **reCAPTCHA on the website's sign-in again.** With `recaptcha.enabled`, the website's `auth/identify` must pass reCAPTCHA (action `unified_identify`, as the older identify step did), and the website's `code/request` sends a code only for the email or mobile that step checked (kept in the session). Apps have no reCAPTCHA: per-IP limits and each address's code cooldown, as before.
+- **The daily deletion carries on past a failure.** One account whose erase fails is logged and listed, the others are still deleted, and the command fails at the end (tried again next run). Each account is read again under a lock just before it is wiped, so one whose owner chose *Keep my account* meanwhile is left alone. `AccountDeletion::erase()` returns whether it wiped (`$onlyIfDue`).
+- **A mobile typed without its country code** when changing it (Settings → Sign-in details, which has no country box) is taken as +91, as when saving a phone, not as a number abroad (`AccountMerge::DEFAULT_DIAL_CODE`).
+- **The store review code closes after 5 wrong tries in an hour**, from all IPs together, even to the right code (`SignInService::REVIEW_CODE_TRIES`).
+- A website page on a host outside Sanctum's stateful list is told "Signing in from this address is not set up…" instead of being asked for an app's `device_name`; the host is logged. See UPGRADE.md.
+
 ### Deprecated
 
 - **The hand-written auth forms**: `auth_form_type` `classic` and `both`, and the Blade `<form>`s on the login, register, setup, forgot/reset password, confirm password and verify email pages (marked `@deprecated` in the views). They still render for a site that sets `classic`/`both`. To be removed in 3.0.

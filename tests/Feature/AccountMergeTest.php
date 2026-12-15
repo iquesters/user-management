@@ -171,6 +171,15 @@ class AccountMergeTest extends TestCase
         $this->assertSame('keep@example.test', $keep->fresh()->email);
     }
 
+    public function test_a_mobile_typed_without_its_country_code_is_taken_as_indian(): void
+    {
+        // The website's form has no country box: "98000 00001" must not become a number abroad.
+        $this->assertSame('+919800000001', AccountMerge::resolve('98000 00001')['normalized_identifier']);
+        $this->assertSame('+447700900123', AccountMerge::resolve('+44 7700 900123')['normalized_identifier']);
+        $this->assertSame('+447700900123', AccountMerge::resolve('7700 900123', '+44')['normalized_identifier']);
+        $this->assertSame('asha@example.test', AccountMerge::resolve('Asha@Example.test')['normalized_identifier']);
+    }
+
     public function test_settings_on_the_website_adds_or_combines_with_form_schemas(): void
     {
         $this->seed(UserManagementSeeder::class);

@@ -30,9 +30,13 @@ class DeleteAccounts extends Command
         foreach ($result['waiting'] as $userId => $blockers) {
             $this->warn("User {$userId} waits: ".implode(' ', $blockers));
         }
+        foreach ($result['failed'] as $userId => $error) {
+            $this->error("User {$userId} could not be deleted: {$error}");
+        }
         $count = count($result['deleted']);
         $this->info(($dryRun ? 'Would delete' : 'Deleted').' '.$count.' account'.($count === 1 ? '' : 's').($count ? ': '.implode(', ', $result['deleted']) : '').'.');
 
-        return self::SUCCESS;
+        // A failure doesn't stop the others; it still shows (and is tried again next run).
+        return $result['failed'] === [] ? self::SUCCESS : self::FAILURE;
     }
 }
