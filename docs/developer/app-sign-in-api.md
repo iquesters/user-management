@@ -22,6 +22,8 @@ The same accounts, codes and rules as the website's sign-in, without a browser s
    ```
    `identifier` is an email address or a mobile number (`+919800000001`, or a number with `country_dial_code`). A code goes by email, or by WhatsApp for a number.
 
+   A number typed without `+` and sent without `country_dial_code` is read with the setting `default_dial_code` (e.g. `+91`), as dialled in that country: `98000 00001`, `098000 00001` and `91 98000 00001` are all `+919800000001`. With the setting empty (the default) it stays as typed. A number with `+`, or with `country_dial_code`, keeps its own code.
+
    `response_schema.data`:
 
    ```json
@@ -107,7 +109,7 @@ Like Wiimo (`Support\AccountMerge`): an email or mobile is added or changed only
 
 ## Store review
 
-App stores sign in to check the app. In the user-management settings set `app_review_identifier` (an email or a number) and `app_review_code`: that identifier then signs in with that code, and no real code is sent. Both empty (the default) = off; switch it off once the app is approved.
+App stores sign in to check the app. In the user-management settings set `app_review_identifier` (an email or a number) and `app_review_code`: that identifier then signs in with that code, and no real code is sent. Both empty (the default) = off; switch it off once the app is approved. A review number is read as a typed one is (`default_dial_code` too), so `98000 00009` in the setting matches `+91 98000 00009` typed in the app.
 
 ## Limits
 

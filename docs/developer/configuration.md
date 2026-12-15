@@ -32,6 +32,7 @@ There is no `config/user-management.php` and no `.env` keys; the DB is the only 
 | `social_login.*` | `$SOCIAL_LOGIN~…` | disabled | See [social-login-configuration.md](social-login-configuration.md) |
 | `whatsapp_login.*` | `$WHATSAPP_LOGIN~…` | disabled | WhatsApp OTP login |
 | `registration_fields.*` | `$REGISTRATION_FIELDS~…` | none | Extra fields collected at registration |
+| `default_dial_code` | `DEFAULT_DIAL_CODE` | empty | Sign-in: a mobile typed without `+` (and sent without a country code) is read as a number of this code, e.g. `+91`; empty = kept as typed ([app-sign-in-api.md](app-sign-in-api.md#sign-in-with-a-code-email-or-whatsapp)) |
 | `account_deletion_days` | `ACCOUNT_DELETION_DAYS` | `30` | Deleting an account waits this many days (1–365) before it is wiped; signing in and choosing Keep my account stops it ([app-sign-in-api.md](app-sign-in-api.md#deleting-the-account)) |
 
 ## Auth form type

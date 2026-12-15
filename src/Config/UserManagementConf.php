@@ -47,6 +47,13 @@ class UserManagementConf extends BaseConf
     protected string $app_review_code;
 
     /**
+     * Sign-in: a mobile number typed without "+" (and sent without a country code) is
+     * read as a number of this country code, e.g. "+91". Empty (the default): kept as
+     * typed, as before. A number typed with "+" always keeps its own code.
+     */
+    protected string $default_dial_code;
+
+    /**
      * Deleting an account: how many days it waits before it is wiped. Signing in during the
      * wait and choosing "Keep my account" cancels it (Support\AccountDeletion).
      */
@@ -79,6 +86,8 @@ class UserManagementConf extends BaseConf
         $default_values->app_review_identifier = '';
         $default_values->app_review_code = '';
 
+        $default_values->default_dial_code = '';
+
         $default_values->account_deletion_days = 30;
 
         $default_values->recaptcha = new RecaptchaConf;
@@ -108,6 +117,7 @@ class UserManagementConf extends BaseConf
             'terms_version' => 'string|max:32',
             'app_review_identifier' => 'nullable|string|max:255',
             'app_review_code' => 'nullable|string|max:32',
+            'default_dial_code' => 'nullable|string|regex:/^\+?\d{1,4}$/',
             'account_deletion_days' => 'integer|min:1|max:365',
         ];
     }

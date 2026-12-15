@@ -125,6 +125,40 @@ class AppSignInApiTest extends TestCase
             ->assertCreated();
     }
 
+    public function test_a_mobile_typed_without_its_country_code_is_read_with_the_default_code(): void
+    {
+        UserModel::query()->create(['name' => 'Asha Rao', 'email' => 'asha@example.test', 'phone' => '+919800000001', 'password' => 'x', 'status' => 'active']);
+        $identify = fn (array $data) => $this->postJson(self::API.'/identify', $data)->assertOk();
+
+        // Off (the default): kept as typed, so it is no one's number.
+        $identify(['identifier' => '9800000001'])->assertJsonPath('response_schema.data.status', 'new');
+
+        ConfProvider::from(Module::USER_MGMT)->update(['default_dial_code' => '+91']);
+        ConfProvider::forget();
+        foreach (['9800000001', '98000 00001', '09800000001', '919800000001'] as $typed) {
+            $identify(['identifier' => $typed])
+                ->assertJsonPath('response_schema.data.status', 'existing')
+                ->assertJsonPath('response_schema.data.normalized_identifier', '+919800000001');
+        }
+        // A number's own code wins: typed with "+", or sent from a country box.
+        $identify(['identifier' => '+44 7700 900123'])->assertJsonPath('response_schema.data.normalized_identifier', '+447700900123');
+        $identify(['identifier' => '7700900123', 'country_dial_code' => '+44'])->assertJsonPath('response_schema.data.normalized_identifier', '+447700900123');
+        // An email is untouched.
+        $identify(['identifier' => 'Asha@Example.test'])->assertJsonPath('response_schema.data.status', 'existing');
+    }
+
+    public function test_the_review_mobile_matches_however_it_is_typed_with_the_default_code(): void
+    {
+        ConfProvider::from(Module::USER_MGMT)->update(['default_dial_code' => '+91', 'app_review_identifier' => '98000 00009', 'app_review_code' => '246810']);
+        ConfProvider::forget();
+
+        $this->postJson(self::API.'/code/request', ['identifier' => '+919800000009'])->assertOk()->assertJsonPath('response_schema.data.cooldown_seconds', 0);
+        $this->assertSame(0, OtpAttempt::query()->count()); // the review sign-in: nothing sent
+        $this->postJson(self::API.'/code/verify', ['identifier' => '09800000009', 'code' => '246810', 'device_name' => 'Reviewer', 'accept_terms' => true])
+            ->assertCreated();
+        $this->assertTrue(UserModel::query()->where('phone', '+919800000009')->exists());
+    }
+
     public function test_the_review_code_closes_after_a_few_wrong_tries_from_any_ip(): void
     {
         ConfProvider::from(Module::USER_MGMT)->update(['app_review_identifier' => 'review@example.test', 'app_review_code' => '246810']);

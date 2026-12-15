@@ -31,7 +31,10 @@ use Iquesters\UserManagement\Services\SignIn\SignInService;
  */
 class AccountMerge
 {
-    /** A mobile typed without its country code is taken as Indian (as AccountPhone). */
+    /**
+     * A mobile typed without its country code, when the setting default_dial_code is
+     * empty: taken as Indian (as AccountPhone). With the setting, the setting's code.
+     */
     public const DEFAULT_DIAL_CODE = '+91';
 
     public const STATUS_MERGED = 'merged';
@@ -47,9 +50,10 @@ class AccountMerge
     public static function resolve(string $identifier, ?string $countryDialCode = null): array
     {
         // A mobile typed without its country code (the website's form has no country box):
-        // +91, as AccountPhone::save() takes it, so "98000 00001" is +91 98000 00001 and
-        // not a number abroad. A number typed with "+" keeps its own; an email ignores it.
-        if (trim((string) $countryDialCode) === '') {
+        // the setting default_dial_code (SignInService::resolve() reads it so), else +91 as
+        // AccountPhone::save() takes it, so "98000 00001" is +91 98000 00001 and not a
+        // number abroad. A number typed with "+" keeps its own; an email ignores it.
+        if (trim((string) $countryDialCode) === '' && SignInService::defaultDialCode() === '') {
             $countryDialCode = self::DEFAULT_DIAL_CODE;
         }
 

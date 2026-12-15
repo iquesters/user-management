@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Validator;
 use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\Foundation\Support\Phone;
 use Iquesters\Foundation\Support\UserModel;
 use Iquesters\UserManagement\Helpers\RegistrationHelper;
 use Iquesters\UserManagement\Services\IdentifierResolverService;
@@ -37,10 +38,37 @@ class SignInService
         private RegistrationFieldService $registrationFields,
     ) {}
 
-    /** What was typed: an email or a mobile number, normalised, and its account (if any). */
+    /**
+     * What was typed: an email or a mobile number, normalised, and its account (if any).
+     *
+     * A mobile typed without "+" and sent without a country code is read as a number of
+     * the setting default_dial_code (e.g. "+91"), as dialled in that country: "98000 00001",
+     * "098000 00001" and "91 98000 00001" are all +919800000001. With the setting empty
+     * (the default) such a number stays as typed, as before.
+     */
     public function resolve(string $identifier, ?string $countryDialCode = null): array
     {
+        $identifier = trim($identifier);
+        if (trim((string) $countryDialCode) === '' && ! str_starts_with($identifier, '+')
+            && ! filter_var($identifier, FILTER_VALIDATE_EMAIL)) {
+            $default = self::defaultDialCode();
+            if ($default !== '') {
+                // A valid mobile of that country: in full ("+91 98000 00001"). Otherwise the
+                // code goes in front of what was typed (and it is checked as it is).
+                $full = Phone::format($default, $identifier);
+                [$identifier, $countryDialCode] = $full !== null ? [$full, null] : [$identifier, $default];
+            }
+        }
+
         return $this->identifiers->resolve($identifier, $countryDialCode);
+    }
+
+    /** The setting default_dial_code ("+91"), or '' when it is not set. */
+    public static function defaultDialCode(): string
+    {
+        $code = preg_replace('/\D/', '', (string) ConfProvider::from(Module::USER_MGMT)->default_dial_code);
+
+        return $code === '' ? '' : '+'.$code;
     }
 
     /** A real email address or mobile number (not just any text). */
@@ -205,7 +233,8 @@ class SignInService
         if ($reviewIdentifier === '' || $reviewCode === '') {
             return false;
         }
-        $reviewNormalized = (string) ($this->identifiers->resolve($reviewIdentifier, null)['normalized_identifier'] ?? '');
+        // Read as a typed identifier is (default_dial_code too), so both match.
+        $reviewNormalized = (string) ($this->resolve($reviewIdentifier)['normalized_identifier'] ?? '');
 
         return $reviewNormalized !== '' && hash_equals($reviewNormalized, $normalizedIdentifier);
     }
