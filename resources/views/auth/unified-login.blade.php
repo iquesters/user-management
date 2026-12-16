@@ -27,6 +27,8 @@
 
 <div class="w-100 row">
     <div class="col-12">
+        {{-- A way back to the site (its home page) from signing in. --}}
+        <a href="{{ url('/') }}" class="d-inline-flex align-items-center gap-1 small text-decoration-none mb-2"><i class="fas fa-fw fa-arrow-left"></i> Back to {{ request()->getHost() }}</a>
         <div class="card border-0 shadow-sm">
             <div class="card-body p-4">
                 {{-- The step's title and line change as the person moves on (Welcome → Check your email → …). --}}

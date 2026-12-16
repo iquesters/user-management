@@ -5,6 +5,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+### Added (17 Dec)
+- **The sign-in page has a way back**: *Back to {site}* over the card.
+
+
 ### Fixed (review of #32, 16 Dec)
 - **The sign-in page works after an update that wasn't seeded.** Its forms (who you are, the code) are written by `user-management:seed`; a site updated without it still had the older ones, which send to the old `/auth/otp/*` routes the page no longer drives, so nobody could sign in with a code. The page now writes them again when they are the older ones (`AuthFormSchema::syncSignIn()`, once; then they are up to date). Still run `user-management:seed` after an update.
 - **Sign-in codes can't be sent without limit by a script.** The website's pages pass reCAPTCHA; anything else (the apps, and scripts posing as them) didn't, so codes could be sent to any number. New hourly limits (settings): `codes_per_address_hourly` (5 codes an hour to one email or mobile, from anywhere), `app_sign_in_per_ip_hourly` (60 identify and code requests an hour per network for requests not from the website) and `app_whatsapp_codes_hourly` (300 WhatsApp codes an hour for them all). Over one: `429` with when to try again. 0 turns a limit off.
