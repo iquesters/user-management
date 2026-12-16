@@ -5,9 +5,11 @@ namespace Iquesters\UserManagement\Tests\Feature;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Storage;
 use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\Settings\SettingsStore;
 use Iquesters\UserManagement\Database\Seeders\UserManagementSeeder;
+use Iquesters\UserManagement\Http\Controllers\Auth\SetupController;
 use Iquesters\UserManagement\Tests\TestCase;
 
 class SetupTest extends TestCase
@@ -90,6 +92,47 @@ class SetupTest extends TestCase
 
         $this->get('/setup')->assertRedirect(route('register'));
         $this->assertFileDoesNotExist(public_path('img/logo_hijack.png'));
+    }
+
+    public function test_setup_closes_once_it_is_saved_before_any_account(): void
+    {
+        $this->postJson('/setup', [
+            'app_name' => 'Acme Once',
+            'logo' => UploadedFile::fake()->image('logo.png', 64, 64),
+        ])->assertOk();
+
+        // Saved: the page sends people to sign up, and a second submission is refused.
+        $this->get('/setup')->assertRedirect(route('register'));
+        $this->postJson('/setup', [
+            'app_name' => 'Hijack',
+            'logo' => UploadedFile::fake()->image('logo.png'),
+        ])->assertForbidden();
+        $this->assertSame('Acme Once', SettingsStore::get(Module::USER_INFE)['app_name']);
+    }
+
+    public function test_pictures_go_to_the_public_disk_when_public_img_cannot_be_written(): void
+    {
+        Storage::fake('public');
+        // As in a Docker image whose public/ belongs to root.
+        $this->app->bind(SetupController::class, fn () => new class extends SetupController
+        {
+            protected function publicImgWritable(): bool
+            {
+                return false;
+            }
+        });
+
+        $this->postJson('/setup', [
+            'app_name' => 'Acme Disk',
+            'logo' => UploadedFile::fake()->image('logo.png', 64, 64),
+            'favicon' => UploadedFile::fake()->image('icon.png', 32, 32),
+        ])->assertOk()->assertJsonPath('success', true);
+
+        Storage::disk('public')->assertExists(['branding/logo_acme-disk.png', 'branding/favicon_acme-disk.png']);
+        $this->assertFileDoesNotExist(public_path('img/logo_acme-disk.png'));
+        $stored = SettingsStore::get(Module::USER_INFE);
+        $this->assertSame('storage/branding/logo_acme-disk.png', $stored['logo']);
+        $this->assertSame('storage/branding/favicon_acme-disk.png', $stored['favicon']);
     }
 
     public function test_seeder_provides_the_setup_form_schema(): void

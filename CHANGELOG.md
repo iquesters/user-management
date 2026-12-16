@@ -8,6 +8,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 ### Added (17 Dec)
 - **The sign-in page has a way back**: *Back to {site}* over the card.
 
+### Fixed (17 Dec)
+- **`/setup` closes once setup is saved**, not only once a super-admin exists: until the first account is made, anyone could open it again and change the app's name and logo. The super-admin changes them later in Module Settings.
+- **`/setup` works where the app can't write to `public/img`** (e.g. a Docker image whose `public/` belongs to root: *Setup failed*). The logo and favicon then go to the public disk (`storage/app/public/branding`, served as `storage/branding/…` through `public/storage`); where `public/img` can be written, as before.
+
 
 ### Fixed (review of #32, 16 Dec)
 - **The sign-in page works after an update that wasn't seeded.** Its forms (who you are, the code) are written by `user-management:seed`; a site updated without it still had the older ones, which send to the old `/auth/otp/*` routes the page no longer drives, so nobody could sign in with a code. The page now writes them again when they are the older ones (`AuthFormSchema::syncSignIn()`, once; then they are up to date). Still run `user-management:seed` after an update.
