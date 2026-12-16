@@ -55,7 +55,10 @@ class UnifiedAuthController extends Controller
             return redirect()->route('login');
         }
 
-        // The "Almost done" step's form follows the sign-up field settings, which can change any time.
+        // The sign-in forms, when the site wasn't seeded after an update (their older kind can't
+        // be used by this page); the "Almost done" step's form follows the sign-up field
+        // settings, which can change any time.
+        AuthFormSchema::syncSignIn();
         AuthFormSchema::syncRegistrationDetails();
 
         return view('usermanagement::auth.unified-login', [

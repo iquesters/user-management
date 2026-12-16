@@ -113,7 +113,7 @@ App stores sign in to check the app. In the user-management settings set `app_re
 
 ## Limits
 
-20 sign-in calls a minute per IP (people on a mobile network often share one IP); each address also has its own code cooldown and attempt limit (OTP settings).
+20 sign-in calls a minute per IP (people on a mobile network often share one IP); each address also has its own code cooldown and attempt limit (OTP settings). Hourly limits (settings, [configuration.md](configuration.md)): an email or mobile is sent 5 codes an hour from anywhere; requests that aren't the website's own pages (which pass reCAPTCHA) are allowed 60 identify and code requests an hour per network, and 300 WhatsApp codes an hour in all. Over a limit: `429` with the message (e.g. "Too many codes for this email or mobile. Please try again in 42 minutes.").
 
 ## One sign-in code for the website and the apps
 

@@ -125,6 +125,34 @@ class AppSignInApiTest extends TestCase
             ->assertCreated();
     }
 
+    public function test_codes_have_hourly_limits_per_address_and_for_app_requests_per_network(): void
+    {
+        ConfProvider::from(Module::USER_MGMT)->update(['codes_per_address_hourly' => 2, 'app_sign_in_per_ip_hourly' => 3]);
+        ConfProvider::forget();
+        $ask = fn (string $email) => $this->postJson(self::API.'/code/request', ['identifier' => $email, 'resend' => true]);
+
+        // One email: 2 codes an hour, from anywhere; the third is refused, and says when to try again.
+        $ask('asha@example.test')->assertOk();
+        $ask('asha@example.test')->assertOk();
+        $ask('asha@example.test')->assertStatus(429)->assertJsonPath('message', 'Too many codes for this email or mobile. Please try again in 60 minutes.');
+
+        // The apps' requests from one network: 3 an hour (identify and codes together; the three above).
+        $this->postJson(self::API.'/identify', ['identifier' => 'ben@example.test'])->assertStatus(429)
+            ->assertJsonPath('message', 'Too many sign-in attempts from this network. Please try again in 60 minutes.');
+
+        // An hour later: again.
+        $this->travel(61)->minutes();
+        $ask('asha@example.test')->assertOk();
+
+        // 0: no limit.
+        ConfProvider::from(Module::USER_MGMT)->update(['codes_per_address_hourly' => 0, 'app_sign_in_per_ip_hourly' => 0]);
+        ConfProvider::forget();
+        foreach (range(1, 6) as $i) {
+            $this->travel(2)->minutes(); // past each code's cooldown
+            $ask('mira@example.test')->assertOk();
+        }
+    }
+
     public function test_a_mobile_typed_without_its_country_code_is_read_with_the_default_code(): void
     {
         UserModel::query()->create(['name' => 'Asha Rao', 'email' => 'asha@example.test', 'phone' => '+919800000001', 'password' => 'x', 'status' => 'active']);

@@ -73,6 +73,29 @@ class AuthFormSchemasTest extends TestCase
         }
     }
 
+    public function test_older_sign_in_forms_are_written_again_when_the_site_was_not_seeded(): void
+    {
+        // A site updated without user-management:seed: its code form still sends to the older routes.
+        DB::table('form_schemas')->updateOrInsert(['slug' => 'unified-verify-otp'], [
+            'uid' => \Iquesters\Foundation\Support\Uid::make(), 'name' => 'Old', 'description' => 'Old',
+            'schema' => json_encode(['endpoint' => '/auth/otp/verify', 'method' => 'POST', 'fields' => [['id' => 'flow_token', 'type' => 'hidden']]]),
+            'status' => 'active', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        AuthFormSchema::syncSignIn();
+
+        $this->assertSame(AuthFormSchema::SIGN_IN_VERIFY, AuthFormSchema::schema('unified-verify-otp')['endpoint']);
+        $this->assertSame(AuthFormSchema::SIGN_IN_IDENTIFY, AuthFormSchema::schema('unified-identify-email')['endpoint']);
+        $this->assertSame(AuthFormSchema::SIGN_IN_IDENTIFY, AuthFormSchema::schema('unified-identify-phone')['endpoint']);
+        $this->assertContains('code', array_column(AuthFormSchema::schema('unified-verify-otp')['fields'], 'id'));
+
+        // Up to date: not written again.
+        $updatedAt = DB::table('form_schemas')->where('slug', 'unified-verify-otp')->value('updated_at');
+        $this->travel(5)->minutes();
+        AuthFormSchema::syncSignIn();
+        $this->assertSame($updatedAt, DB::table('form_schemas')->where('slug', 'unified-verify-otp')->value('updated_at'));
+    }
+
     public function test_the_sign_up_details_schema_follows_the_sign_up_field_settings(): void
     {
         $this->withBatchField();

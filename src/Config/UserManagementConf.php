@@ -59,6 +59,20 @@ class UserManagementConf extends BaseConf
      */
     protected int $account_deletion_days;
 
+    /**
+     * Sign-in codes, per hour (0: no limit). The website's pages pass reCAPTCHA (when it is
+     * on); requests from anywhere else (the apps, and scripts posing as them) don't, so they
+     * have limits of their own:
+     * - codes_per_address_hourly: codes one email or mobile is sent (from anywhere);
+     * - app_sign_in_per_ip_hourly: identify and code requests from one network;
+     * - app_whatsapp_codes_hourly: WhatsApp codes (paid per message) for all of them together.
+     */
+    protected int $codes_per_address_hourly;
+
+    protected int $app_sign_in_per_ip_hourly;
+
+    protected int $app_whatsapp_codes_hourly;
+
         protected RecaptchaConf $recaptcha;
 
     protected SocialLoginConf $social_login;
@@ -90,6 +104,10 @@ class UserManagementConf extends BaseConf
 
         $default_values->account_deletion_days = 30;
 
+        $default_values->codes_per_address_hourly = 5;
+        $default_values->app_sign_in_per_ip_hourly = 60;
+        $default_values->app_whatsapp_codes_hourly = 300;
+
         $default_values->recaptcha = new RecaptchaConf;
         $default_values->recaptcha->prepareDefault($default_values->recaptcha);
 
@@ -119,6 +137,9 @@ class UserManagementConf extends BaseConf
             'app_review_code' => 'nullable|string|max:32',
             'default_dial_code' => 'nullable|string|regex:/^\+?\d{1,4}$/',
             'account_deletion_days' => 'integer|min:1|max:365',
+            'codes_per_address_hourly' => 'integer|min:0|max:1000',
+            'app_sign_in_per_ip_hourly' => 'integer|min:0|max:100000',
+            'app_whatsapp_codes_hourly' => 'integer|min:0|max:1000000',
         ];
     }
 }

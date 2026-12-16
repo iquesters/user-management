@@ -62,6 +62,30 @@ class AuthFormSchema
 
     public const REGISTRATION_DETAILS = 'unified-register-details';
 
+    /** Where the sign-in page's forms send (the sign-in API, as the apps). */
+    public const SIGN_IN_IDENTIFY = '/api/user-management/v1/auth/identify';
+
+    public const SIGN_IN_VERIFY = '/api/user-management/v1/auth/code/verify';
+
+    /**
+     * The sign-in page's own forms (who you are, the code) are written by user-management:seed.
+     * A site updated without it still has the older forms, which send to the deprecated
+     * /auth/otp/* routes the page no longer drives: nobody could sign in with a code. So the
+     * page writes them again when they are the older ones (once; then they are up to date).
+     */
+    public static function syncSignIn(): void
+    {
+        if (! Schema::hasTable('form_schemas')) {
+            return;
+        }
+        $current = (self::schema('unified-identify-email')['endpoint'] ?? null) === self::SIGN_IN_IDENTIFY
+            && (self::schema('unified-identify-phone')['endpoint'] ?? null) === self::SIGN_IN_IDENTIFY
+            && (self::schema('unified-verify-otp')['endpoint'] ?? null) === self::SIGN_IN_VERIFY;
+        if (! $current) {
+            app(\Iquesters\UserManagement\Database\Seeders\UserManagementSeeder::class)->syncSignInForms();
+        }
+    }
+
     /**
      * Keep the sign-up details form schema (the unified sign-in page's "Almost done" step)
      * in step with the sign-up field settings (registration_fields), which a site changes
@@ -95,7 +119,7 @@ class AuthFormSchema
         }
 
         $schema = json_encode([
-            'endpoint' => '/api/user-management/v1/auth/code/verify',
+            'endpoint' => self::SIGN_IN_VERIFY,
             'method' => 'POST',
             'allowCancel' => false,
             'modes' => ['edit' => ['allowCancel' => false]],

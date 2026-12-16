@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+### Fixed (review of #32, 16 Dec)
+- **The sign-in page works after an update that wasn't seeded.** Its forms (who you are, the code) are written by `user-management:seed`; a site updated without it still had the older ones, which send to the old `/auth/otp/*` routes the page no longer drives, so nobody could sign in with a code. The page now writes them again when they are the older ones (`AuthFormSchema::syncSignIn()`, once; then they are up to date). Still run `user-management:seed` after an update.
+- **Sign-in codes can't be sent without limit by a script.** The website's pages pass reCAPTCHA; anything else (the apps, and scripts posing as them) didn't, so codes could be sent to any number. New hourly limits (settings): `codes_per_address_hourly` (5 codes an hour to one email or mobile, from anywhere), `app_sign_in_per_ip_hourly` (60 identify and code requests an hour per network for requests not from the website) and `app_whatsapp_codes_hourly` (300 WhatsApp codes an hour for them all). Over one: `429` with when to try again. 0 turns a limit off.
+- **Each sign-in route limit is counted on its own** (`throttle:60,1,auth-options`, `throttle:20,1,auth-sign-in`, `throttle:10,1,auth-contact`): a plain `throttle:N,M` shares one counter per IP with every other plain-throttled route.
+
 ### Added
 
 - **A default country code for mobile numbers** (setting `default_dial_code`, e.g. `+91`): a mobile typed without `+` and sent without `country_dial_code` is read as a number of that country, as dialled there (`SignInService::resolve()`, checked with foundation's `Phone`): `98000 00001`, `098000 00001` and `91 98000 00001` are all `+919800000001`, so the person reaches their account and a new one isn't made under a bare number. A number typed with `+`, or sent with a country code, keeps its own. The website and the apps (`identify`, `code/request`, `code/verify`), the store review number, and Settings → Sign-in details (`AccountMerge`, which used `+91` and still does when the setting is empty) all read it. Empty (the default): numbers stay as typed, as before.

@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Iquesters\Foundation\Enums\Module;
@@ -51,8 +52,11 @@ use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
  *
  * reCAPTCHA (setting recaptcha.enabled): the website's identify step sends a token (action
  * unified_identify) and must pass it; the website may then ask for a code only for the
- * email or mobile that step checked (kept in the session). Apps have no reCAPTCHA: they
- * rely on the per-IP limits and each address's code cooldown (OtpService).
+ * email or mobile that step checked (kept in the session). Apps have no reCAPTCHA: their
+ * identify and code requests have hourly limits per network and, for WhatsApp codes (paid
+ * per message), all together; every email or mobile is sent so many codes an hour from
+ * anywhere (settings codes_per_address_hourly, app_sign_in_per_ip_hourly,
+ * app_whatsapp_codes_hourly), besides the per-minute limits and each address's cooldown.
  */
 class AppAuthController extends Controller
 {
@@ -94,6 +98,9 @@ class AppAuthController extends Controller
                 ['recaptcha_token.required' => 'Security verification failed. Please reload the page and try again.']
             );
         }
+        if (! $website && ($refused = $this->appNetworkLimit($request))) {
+            return $refused;
+        }
         $resolved = $this->resolve($request);
         if ($website) {
             $request->session()->put(self::IDENTIFIED, $resolved['normalized_identifier']);
@@ -129,6 +136,9 @@ class AppAuthController extends Controller
 
         if ($this->signIn->isReviewLogin($resolved['normalized_identifier'])) {
             return ApiResponse::success($base + ['cooldown_seconds' => 0], 'Enter the review code.');
+        }
+        if ($refused = $this->codeLimits($request, $resolved)) {
+            return $refused;
         }
 
         $sent = $this->signIn->sendCode(
@@ -552,6 +562,48 @@ class AppAuthController extends Controller
         $message = 'Signing in from this address is not set up. Please open the site at its main address and try again.';
 
         abort(ApiResponse::validationError(['identifier' => [$message]], $message));
+    }
+
+    /** Apps (no reCAPTCHA): so many identify and code requests an hour from one network. */
+    private function appNetworkLimit(Request $request): ?JsonResponse
+    {
+        return $this->hourly('auth-app-ip:'.$request->ip(), 'app_sign_in_per_ip_hourly',
+            'Too many sign-in attempts from this network. Please try again in :minutes.');
+    }
+
+    /** Before a code is sent: the limits per email or mobile, and the apps' own. */
+    private function codeLimits(Request $request, array $resolved): ?JsonResponse
+    {
+        $app = ! $this->fromWebsite($request);
+        if ($app && ($refused = $this->appNetworkLimit($request))) {
+            return $refused;
+        }
+        $refused = $this->hourly('auth-code-address:'.sha1(mb_strtolower($resolved['normalized_identifier'])), 'codes_per_address_hourly',
+            'Too many codes for this email or mobile. Please try again in :minutes.');
+        if ($refused || ! $app || $resolved['delivery_channel'] !== 'whatsapp') {
+            return $refused;
+        }
+
+        return $this->hourly('auth-app-whatsapp', 'app_whatsapp_codes_hourly',
+            'Codes by WhatsApp are busy just now. Please use your email, or try again in :minutes.');
+    }
+
+    /** Counted once an hour per key, up to the setting (0: no limit); over it, the refusal (429). */
+    private function hourly(string $key, string $setting, string $message): ?JsonResponse
+    {
+        $max = (int) (ConfProvider::from(Module::USER_MGMT)->{$setting} ?? 0);
+        if ($max <= 0) {
+            return null;
+        }
+        if (RateLimiter::tooManyAttempts($key, $max)) {
+            $minutes = max(1, (int) ceil(RateLimiter::availableIn($key) / 60));
+            static::logInfo('Sign-in limit reached', ['limit' => $setting, 'ip' => request()->ip()]);
+
+            return ApiResponse::error(str_replace(':minutes', $minutes === 1 ? '1 minute' : "{$minutes} minutes", $message), 429);
+        }
+        RateLimiter::hit($key, 3600);
+
+        return null;
     }
 
     private function recaptchaOn(): bool

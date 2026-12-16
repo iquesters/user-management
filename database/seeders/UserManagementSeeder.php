@@ -375,6 +375,12 @@ class UserManagementSeeder extends BaseSeeder
      * Guarded on form_schemas existing since user-management does not
      * require iquesters/user-interface.
      */
+    /** The sign-in forms only (AuthFormSchema::syncSignIn(), when a site wasn't seeded after an update). */
+    public function syncSignInForms(): void
+    {
+        $this->seedAuthFormSchemas();
+    }
+
     protected function seedAuthFormSchemas(): void
     {
         if (! Schema::hasTable('form_schemas')) {
