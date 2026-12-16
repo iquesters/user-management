@@ -10,6 +10,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ### Fixed (17 Dec)
 - **`/setup` closes once setup is saved**, not only once a super-admin exists: until the first account is made, anyone could open it again and change the app's name and logo. The super-admin changes them later in Module Settings.
+- **Signing in with Google verifies the email of an account made otherwise.** An account made with email and password (`/register`, where `/setup` leads) stayed *Not verified* even after its owner signed in with Google; now Google's confirmation of the email (`email_verified`, on the website's callback and in the ID tokens of the app and the public website) marks it verified. An email Google doesn't confirm stays as it is.
 - **`/setup` works where the app can't write to `public/img`** (e.g. a Docker image whose `public/` belongs to root: *Setup failed*). The logo and favicon then go to the public disk (`storage/app/public/branding`, served as `storage/branding/…` through `public/storage`); where `public/img` can be written, as before.
 
 

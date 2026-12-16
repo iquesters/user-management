@@ -58,6 +58,8 @@ final class GoogleAccounts
             'email' => $payload['email'],
             'id' => $payload['sub'],
             'avatar' => $payload['picture'] ?? null,
+            // verify() refuses a token whose email Google hasn't confirmed.
+            'email_verified' => true,
         ];
     }
 
@@ -84,6 +86,11 @@ final class GoogleAccounts
         if (empty($user->name)) {
             $user->update(['name' => $googleUser->name]);
         }
+        // An account made otherwise (e.g. email and password) whose email Google confirms:
+        // the email is theirs, so it counts as verified.
+        if (empty($user->email_verified_at) && self::emailConfirmed($googleUser)) {
+            $user->markEmailAsVerified();
+        }
         UserMeta::updateOrCreate(
             ['ref_parent' => $user->id, 'meta_key' => 'google_id'],
             ['meta_value' => $googleUser->id, 'status' => 'active']
@@ -96,5 +103,17 @@ final class GoogleAccounts
         }
 
         return $user;
+    }
+
+    /**
+     * Whether Google confirmed the email: email_verified on an ID token's person
+     * (fromIdToken), or in the profile Google sent to the website's callback (Socialite).
+     */
+    private static function emailConfirmed(object $googleUser): bool
+    {
+        $value = $googleUser->email_verified
+            ?? (is_array($googleUser->user ?? null) ? ($googleUser->user['email_verified'] ?? $googleUser->user['verified_email'] ?? null) : null);
+
+        return filter_var($value, FILTER_VALIDATE_BOOLEAN);
     }
 }
