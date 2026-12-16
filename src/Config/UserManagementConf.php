@@ -27,7 +27,8 @@ class UserManagementConf extends BaseConf
 
     protected string $signin_flow;
 
-    // Which form the auth pages render: classic | schema | both
+    // Which form the auth pages render: schema (default) | classic | both.
+    // @deprecated since 2.7: 'classic' and 'both' (the hand-written Blade forms); removed in 3.0.
     protected string $auth_form_type;
 
     /** People must agree to the Terms and the Privacy policy (sign-up, and again when terms_version changes). */
@@ -35,6 +36,42 @@ class UserManagementConf extends BaseConf
 
     /** Version of the platform's Terms / Privacy policy (e.g. its date). Changing it asks everyone to agree again. */
     protected string $terms_version;
+
+    /**
+     * App store review: an account the store's reviewer signs in with, without a real
+     * code being sent (app sign-in API). Identifier = an email or phone; code = what
+     * the reviewer types. Both empty (the default): off. Turn it off once approved.
+     */
+    protected string $app_review_identifier;
+
+    protected string $app_review_code;
+
+    /**
+     * Sign-in: a mobile number typed without "+" (and sent without a country code) is
+     * read as a number of this country code, e.g. "+91". Empty (the default): kept as
+     * typed, as before. A number typed with "+" always keeps its own code.
+     */
+    protected string $default_dial_code;
+
+    /**
+     * Deleting an account: how many days it waits before it is wiped. Signing in during the
+     * wait and choosing "Keep my account" cancels it (Support\AccountDeletion).
+     */
+    protected int $account_deletion_days;
+
+    /**
+     * Sign-in codes, per hour (0: no limit). The website's pages pass reCAPTCHA (when it is
+     * on); requests from anywhere else (the apps, and scripts posing as them) don't, so they
+     * have limits of their own:
+     * - codes_per_address_hourly: codes one email or mobile is sent (from anywhere);
+     * - app_sign_in_per_ip_hourly: identify and code requests from one network;
+     * - app_whatsapp_codes_hourly: WhatsApp codes (paid per message) for all of them together.
+     */
+    protected int $codes_per_address_hourly;
+
+    protected int $app_sign_in_per_ip_hourly;
+
+    protected int $app_whatsapp_codes_hourly;
 
         protected RecaptchaConf $recaptcha;
 
@@ -54,10 +91,22 @@ class UserManagementConf extends BaseConf
         $default_values->organisation_needed = false;
         $default_values->signin_identifier = 'email';
         $default_values->signin_flow = 'classic';
-        $default_values->auth_form_type = 'classic';
+        // Form schemas. The hand-written forms ('classic', 'both') are deprecated, removed in 3.0.
+        $default_values->auth_form_type = 'schema';
 
         $default_values->terms_required = true;
         $default_values->terms_version = '2026-11-25';
+
+        $default_values->app_review_identifier = '';
+        $default_values->app_review_code = '';
+
+        $default_values->default_dial_code = '';
+
+        $default_values->account_deletion_days = 30;
+
+        $default_values->codes_per_address_hourly = 5;
+        $default_values->app_sign_in_per_ip_hourly = 60;
+        $default_values->app_whatsapp_codes_hourly = 300;
 
         $default_values->recaptcha = new RecaptchaConf;
         $default_values->recaptcha->prepareDefault($default_values->recaptcha);
@@ -84,6 +133,13 @@ class UserManagementConf extends BaseConf
             'auth_form_type' => 'in:classic,schema,both',
             'terms_required' => 'boolean',
             'terms_version' => 'string|max:32',
+            'app_review_identifier' => 'nullable|string|max:255',
+            'app_review_code' => 'nullable|string|max:32',
+            'default_dial_code' => 'nullable|string|regex:/^\+?\d{1,4}$/',
+            'account_deletion_days' => 'integer|min:1|max:365',
+            'codes_per_address_hourly' => 'integer|min:0|max:1000',
+            'app_sign_in_per_ip_hourly' => 'integer|min:0|max:100000',
+            'app_whatsapp_codes_hourly' => 'integer|min:0|max:1000000',
         ];
     }
 }

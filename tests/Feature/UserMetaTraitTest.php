@@ -2,9 +2,9 @@
 
 namespace Iquesters\UserManagement\Tests\Feature;
 
-use Illuminate\Support\Str;
 use Iquesters\UserManagement\Tests\Fixtures\User;
 use Iquesters\UserManagement\Tests\TestCase;
+use Iquesters\Foundation\Support\Uid;
 
 class UserMetaTraitTest extends TestCase
 {
@@ -31,10 +31,10 @@ class UserMetaTraitTest extends TestCase
             'password' => bcrypt('secret-password'),
         ]));
 
-        $this->assertTrue(Str::isUlid($user->uid));
+        $this->assertTrue(Uid::isUuid($user->uid));
         $this->assertSame($user->uid, User::find($user->id)->uid);
 
-        $given = (string) Str::ulid();
+        $given = Uid::make();
         $this->assertSame($given, $this->makeUser(null, ['uid' => $given])->uid);
     }
 }

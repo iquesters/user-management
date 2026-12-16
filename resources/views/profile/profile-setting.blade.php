@@ -6,7 +6,7 @@
         ? ConfProvider::from(Module::USER_INFE)->app_layout
         : ConfProvider::from(Module::USER_MGMT)->app_layout;
 
-    $sections = ['basic', 'password', 'delete'];
+    $sections = ['basic', 'contact', 'password', 'delete'];
     $active = in_array(request('tab'), $sections, true) ? request('tab') : 'basic';
 
     // Each section is a form schema (seeded by UserManagementSeeder).
@@ -19,6 +19,20 @@
             'form' => 'user-profile',
             'data' => $profileData,
         ],
+        // Like Wiimo: a new email or mobile is proved with a code first; another account's
+        // can be combined into this one (AccountContactController, Support\AccountMerge).
+        'contact' => [
+            'icon' => 'fas fa-fw fa-at',
+            'label' => 'Sign-in details',
+            'title' => 'Sign-in details',
+            'text' => 'The email and mobile you sign in with. To add or change one, we send a code to it first.',
+            'current' => array_values(array_filter([
+                $signIn['email'] ? ['icon' => 'fas fa-fw fa-envelope', 'value' => $signIn['email'], 'verified' => $signIn['email_verified'], 'note' => $signIn['google'] ? 'Google sign-in' : null] : null,
+                $signIn['phone'] ? ['icon' => 'fas fa-fw fa-mobile-alt', 'value' => $signIn['phone'], 'verified' => $signIn['phone_verified'], 'note' => null] : null,
+            ])),
+            'form' => 'account-contact',
+            'data' => [],
+        ],
         'password' => [
             'icon' => 'fas fa-fw fa-lock',
             'label' => $hasPassword ? 'Password' : 'Set a password',
@@ -29,12 +43,20 @@
             'form' => $hasPassword ? 'user-password-update' : 'user-password-set',
             'data' => [],
         ],
+        // Like Wiimo: a countdown that can be stopped (Support\AccountDeletion).
         'delete' => [
             'icon' => 'fas fa-fw fa-trash',
             'label' => 'Delete account',
-            'title' => 'Delete account',
-            'text' => 'Deleting your account permanently removes it and all of its data. This cannot be undone. Download anything you want to keep first.',
-            'form' => $hasPassword ? 'user-delete-account' : 'user-delete-account-email',
+            'title' => 'Delete your account?',
+            'text' => "This starts a {$deletionDays}-day countdown, and you can cancel any time before it ends.",
+            'points' => [
+                'You are signed out of every device right away.',
+                "After {$deletionDays} days, your account is deleted for good.",
+                'Sign in again before then and choose Keep my account to stop it.',
+            ],
+            // Something unsettled (a paid registration coming up, a payment being checked…): no form until it is.
+            'blockers' => $deletionBlockers,
+            'form' => 'user-delete-account',
             'data' => [],
             'danger' => true,
         ],
@@ -69,11 +91,46 @@
                 <div class="tab-pane fade {{ $active === $key ? 'show active' : '' }}" id="settings-{{ $key }}" role="tabpanel" aria-labelledby="settings-{{ $key }}-tab">
                     <h6 class="fw-semibold mb-1 {{ ($pane['danger'] ?? false) ? 'text-danger' : '' }}">{{ $pane['title'] }}</h6>
                     <p class="text-muted small mb-3">{{ $pane['text'] }}</p>
-                    @include('userinterface::components.form', [
-                        'id' => $pane['form'],
-                        'form_mode' => 'edit',
-                        'formData' => $pane['data'] ? json_encode($pane['data']) : '',
-                    ])
+                    @if (! empty($pane['points']))
+                        <ul class="small text-muted mb-3 ps-3">
+                            @foreach ($pane['points'] as $point)
+                                <li>{{ $point }}</li>
+                            @endforeach
+                        </ul>
+                    @endif
+                    @if (! empty($pane['current']))
+                        <ul class="list-unstyled small border rounded-3 px-3 py-2 mb-3">
+                            @foreach ($pane['current'] as $item)
+                                <li class="py-1">
+                                    <i class="{{ $item['icon'] }} text-muted me-1"></i>{{ $item['value'] }}
+                                    @if ($item['verified'])
+                                        <span class="badge text-bg-success ms-1">Verified</span>
+                                    @else
+                                        <span class="badge text-bg-secondary ms-1">Not verified</span>
+                                    @endif
+                                    @if ($item['note'])
+                                        <span class="text-muted ms-1">· {{ $item['note'] }}</span>
+                                    @endif
+                                </li>
+                            @endforeach
+                        </ul>
+                    @endif
+                    @if (! empty($pane['blockers']))
+                        <div class="alert alert-warning small mb-0" role="alert">
+                            <div class="fw-semibold mb-1">{{ __('Finish or cancel these first:') }}</div>
+                            <ul class="mb-0 ps-3">
+                                @foreach ($pane['blockers'] as $blocker)
+                                    <li>{{ $blocker }}</li>
+                                @endforeach
+                            </ul>
+                        </div>
+                    @else
+                        @include('userinterface::components.form', [
+                            'id' => $pane['form'],
+                            'form_mode' => 'edit',
+                            'formData' => $pane['data'] ? json_encode($pane['data']) : '',
+                        ])
+                    @endif
                 </div>
             @endforeach
         </div>

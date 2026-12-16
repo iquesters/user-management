@@ -21,7 +21,9 @@ class AuthPagesTest extends TestCase
         $this->actingAs($user)
             ->get('/verify-email')
             ->assertOk()
-            ->assertSee('Resend Verification Email');
+            // Form schemas (2.7): the resend and sign-out forms.
+            ->assertSee('id="verification-send-form"', false)
+            ->assertSee('id="logout-form"', false);
     }
 
     public function test_settings_route_points_to_profile_settings(): void
