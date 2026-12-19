@@ -44,7 +44,7 @@ class UserManagementServiceProvider extends BaseServiceProvider
         parent::boot();
 
         // Uids are UUIDv7 now (foundation Support\Uid): old links with their ULIDs still work.
-        \Iquesters\Foundation\Support\Uid::acceptLegacyFor('Iquesters\\UserManagement\\Http\\Controllers');
+        \Iquesters\Foundation\Support\Uid::acceptLegacyFor('Iquesters\\UserManagement\\Http\\Controllers', '2026_12_09_000002_users_uids_to_uuid7');
 
         // The sign-in code email, as an editable app message when notifications is installed.
         \Iquesters\UserManagement\Support\SignInCodeEmail::register();
