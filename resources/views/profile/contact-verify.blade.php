@@ -18,7 +18,11 @@
     <div class="col-12 col-md-8 col-lg-6">
         <h1 class="h6 fw-semibold mb-1">Confirm your {{ $what }}</h1>
         <p class="text-muted small mb-3">
-            Enter the code we sent to <strong>{{ $pending['masked'] }}</strong>{{ $pending['channel'] === 'whatsapp' ? ' on WhatsApp' : '' }}.
+            @if (! empty($pending['recheck']))
+                First, to check it's you: enter the code we sent to <strong>{{ $pending['masked'] }}</strong>{{ $pending['channel'] === 'whatsapp' ? ' on WhatsApp' : '' }}. Then we send one to the new address.
+            @else
+                Enter the code we sent to <strong>{{ $pending['masked'] }}</strong>{{ $pending['channel'] === 'whatsapp' ? ' on WhatsApp' : '' }}.
+            @endif
         </p>
 
         @include('userinterface::components.form', ['id' => 'account-contact-verify', 'form_mode' => 'edit'])

@@ -139,6 +139,9 @@ class AppSignInApiTest extends TestCase
         // The apps' requests from one network: 3 an hour (identify and codes together; the three above).
         $this->postJson(self::API.'/identify', ['identifier' => 'ben@example.test'])->assertStatus(429)
             ->assertJsonPath('message', 'Too many sign-in attempts from this network. Please try again in 60 minutes.');
+        // Someone else's tries don't use up all of a person's codes: from another network, 2 more
+        // (up to 3 times the limit from anywhere).
+        $this->withServerVariables(['REMOTE_ADDR' => '10.9.9.9'])->postJson(self::API.'/code/request', ['identifier' => 'asha@example.test', 'resend' => true])->assertOk();
 
         // An hour later: again.
         $this->travel(61)->minutes();
@@ -294,6 +297,8 @@ class AppSignInApiTest extends TestCase
         $this->getJson(self::API.'/options')
             ->assertOk()
             ->assertJsonPath('response_schema.data.google.enabled', false)
-            ->assertJsonPath('response_schema.data.google.client_id', null);
+            ->assertJsonPath('response_schema.data.google.client_id', null)
+            // No WhatsApp sign-in: no code to a mobile (a form's mobile box offers no Verify).
+            ->assertJsonPath('response_schema.data.phone_codes', false);
     }
 }

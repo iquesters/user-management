@@ -2,6 +2,7 @@
 
 namespace Iquesters\UserManagement\Tests\Feature;
 
+use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Support\Facades\Hash;
 use Iquesters\Foundation\Support\AccountLifecycle;
 use Iquesters\UserManagement\Database\Seeders\UserManagementSeeder;
@@ -11,6 +12,7 @@ use Iquesters\UserManagement\Support\AccountMerge;
 use Iquesters\UserManagement\Support\SetupState;
 use Iquesters\UserManagement\Tests\Fixtures\User;
 use Iquesters\UserManagement\Tests\TestCase;
+use Spatie\Permission\Models\Role;
 
 /**
  * Adding or changing the email or mobile, and combining two accounts, like Wiimo: a code
@@ -31,8 +33,8 @@ class AccountMergeTest extends TestCase
     {
         parent::setUp();
         SetupState::markConfigured();
-        \Spatie\Permission\Models\Role::findOrCreate('user', 'web');
-        app(\Illuminate\Contracts\Bus\Dispatcher::class)->withoutDispatchingAfterResponses();
+        Role::findOrCreate('user', 'web');
+        app(Dispatcher::class)->withoutDispatchingAfterResponses();
     }
 
     protected function tearDown(): void
@@ -146,7 +148,11 @@ class AccountMergeTest extends TestCase
 
         // Two different mobile numbers: one would be lost.
         $this->makeUser('user', ['email' => 'two@example.test', 'phone' => '+919800000002']);
-        $this->withToken($token)->postJson(self::API.'/me/contact/code', ['identifier' => 'two@example.test'])->assertOk();
+        // Its email would be replaced: first the code to the email it has.
+        $this->withToken($token)->postJson(self::API.'/me/contact/code', ['identifier' => 'two@example.test'])->assertOk()
+            ->assertJsonPath('response_schema.data.confirm_current', true);
+        $this->withToken($token)->postJson(self::API.'/me/contact/verify', ['identifier' => 'two@example.test', 'code' => $this->knownCode('keep@example.test'), 'two_step' => true])
+            ->assertJsonPath('response_schema.data.status', 'code_sent');
         $this->withToken($token)->postJson(self::API.'/me/contact/verify', ['identifier' => 'two@example.test', 'code' => $this->knownCode('two@example.test')])->assertOk()
             ->assertJsonPath('response_schema.data.status', 'other_account')
             ->assertJsonPath('response_schema.data.can_merge', false)
@@ -215,5 +221,88 @@ class AccountMergeTest extends TestCase
 
         $this->assertSame('old@example.test', $keep->fresh()->email);
         $this->get('/settings/contact/merge')->assertRedirect(route('settings', ['tab' => 'contact']));
+    }
+
+    public function test_changing_the_email_checks_its_them_first_then_signs_out_other_devices_and_tells_the_old_email(): void
+    {
+        $user = $this->makeUser('user', ['name' => 'Asha Roy', 'email' => 'asha@example.test', 'email_verified_at' => now(), 'phone' => null, 'phone_verified_at' => null]);
+        $token = $user->createToken('app:x#Phone', ['app'])->plainTextToken;
+        $user->createToken('app:y#Tablet', ['app']);
+        $verify = fn (string $code, bool $twoStep = true) => $this->withToken($token)->postJson(self::API.'/me/contact/verify', ['identifier' => 'new@example.test', 'code' => $code, 'two_step' => $twoStep]);
+
+        // Without step 1 there's nothing to check against.
+        $verify('482913')->assertStatus(422)->assertJsonValidationErrors('code', 'response_schema.errors');
+
+        // The first code goes to the email the account has; nothing to the new one yet.
+        $this->withToken($token)->postJson(self::API.'/me/contact/code', ['identifier' => 'new@example.test'])->assertOk()
+            ->assertJsonPath('response_schema.data.confirm_current', true)
+            ->assertJsonPath('response_schema.data.delivery_channel', 'email');
+        $this->assertSame(0, OtpAttempt::query()->where('identifier_value', 'new@example.test')->count());
+
+        $verify('000000')->assertStatus(422);
+        $verify($this->knownCode('asha@example.test'))->assertOk()
+            ->assertJsonPath('response_schema.data.status', 'code_sent');
+        $this->assertSame('asha@example.test', $user->fresh()->email, 'not changed before the new code');
+
+        $verify($this->knownCode('new@example.test'))->assertOk()->assertJsonPath('response_schema.data.status', 'saved');
+        $this->assertSame('new@example.test', $user->fresh()->email);
+        $this->assertSame(['app:x#Phone'], $user->tokens()->pluck('name')->all(), 'only this device stays signed in');
+        $this->assertNotEmpty(array_filter($this->sentSubjects(), fn ($s) => str_contains($s, 'sign-in details were changed')));
+    }
+
+    public function test_an_older_app_gets_the_second_step_under_the_code_box(): void
+    {
+        $user = $this->makeUser('user', ['name' => 'Asha Roy', 'email' => 'asha@example.test', 'email_verified_at' => now(), 'phone' => null, 'phone_verified_at' => null]);
+        $token = $user->createToken('app:x#Phone', ['app'])->plainTextToken;
+        $this->withToken($token)->postJson(self::API.'/me/contact/code', ['identifier' => 'new@example.test'])->assertOk();
+        $this->withToken($token)->postJson(self::API.'/me/contact/verify', ['identifier' => 'new@example.test', 'code' => $this->knownCode('asha@example.test')])
+            ->assertStatus(422)->assertJsonPath('message', 'Thanks, that\'s you. Now enter the code we sent to '.AccountMerge::resolve('new@example.test')['masked_identifier'].'.');
+        $this->withToken($token)->postJson(self::API.'/me/contact/verify', ['identifier' => 'new@example.test', 'code' => $this->knownCode('new@example.test')])->assertOk()
+            ->assertJsonPath('response_schema.data.status', 'saved');
+    }
+
+    public function test_settings_cant_change_a_verified_mobile(): void
+    {
+        $user = $this->mobileOnly();
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        \Iquesters\UserManagement\Support\AccountPhone::save($user, '+91', '9800000002');
+    }
+
+    public function test_a_code_verifies_this_accounts_own_unverified_email_or_mobile(): void
+    {
+        // A mobile saved in Settings is the account's but not verified: a code may verify it.
+        $user = $this->makeUser('user', ['name' => 'Asha Roy', 'email' => 'asha@example.test', 'email_verified_at' => null, 'phone' => '+919800000001', 'phone_verified_at' => null]);
+        $this->assertNull(AccountMerge::cannotChange($user, AccountMerge::resolve('98000 00001')));
+        $verified = $user->replicate()->forceFill(['phone_verified_at' => now()]);
+        $this->assertNotNull(AccountMerge::cannotChange($verified, AccountMerge::resolve('98000 00001')), 'verified already: nothing to do');
+
+        // A form's own box with Verify on the website ("inline"): what's theirs and verified, then
+        // the code typed there, the page staying.
+        $this->actingAs($user);
+        $this->getJson('/settings/contact/status')->assertOk()
+            ->assertJsonPath('email', 'asha@example.test')
+            ->assertJsonPath('email_verified', false)
+            ->assertJsonPath('phone_code', '+91')
+            ->assertJsonPath('phone_verified', false)
+            ->assertJsonPath('phone_codes', false); // WhatsApp sign-in off: no Verify for a mobile
+        $this->postJson('/settings/contact/code', ['identifier' => 'asha@example.test', 'inline' => true])->assertOk()
+            ->assertJsonPath('delivery_channel', 'email')
+            ->assertJsonMissingPath('redirect_url');
+        $this->postJson('/settings/contact/verify', ['code' => '000000', 'inline' => true])->assertStatus(422)->assertJsonValidationErrors('code');
+        $this->postJson('/settings/contact/verify', ['code' => $this->knownCode('asha@example.test'), 'inline' => true])->assertOk()
+            ->assertJsonPath('status', 'saved')
+            ->assertJsonPath('message', 'Email address verified.')
+            ->assertJsonMissingPath('redirect_url');
+        $this->assertNotNull($user->fresh()->email_verified_at);
+        $this->assertFalse(session()->has('success'), 'no message left waiting for the next page');
+        $this->getJson('/settings/contact/status')->assertJsonPath('email_verified', true);
+
+        // The app's endpoints: the same (the mobile's code goes by WhatsApp, so the email is used here).
+        $user->forceFill(['email_verified_at' => null])->save();
+        $token = $user->createToken('app:x#Phone', ['app'])->plainTextToken;
+        $this->withToken($token)->postJson(self::API.'/me/contact/code', ['identifier' => 'asha@example.test'])->assertOk();
+        $this->withToken($token)->postJson(self::API.'/me/contact/verify', ['identifier' => 'asha@example.test', 'code' => $this->knownCode('asha@example.test')])->assertOk()
+            ->assertJsonPath('response_schema.data.status', 'saved')
+            ->assertJsonPath('response_schema.data.user.email_verified', true);
     }
 }

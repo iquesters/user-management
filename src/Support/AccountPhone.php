@@ -36,6 +36,10 @@ class AccountPhone
         if ($taken) {
             throw ValidationException::withMessages(['phone' => 'This mobile number is linked to another account.']);
         }
+        if ($phone !== $user->phone && ! empty($user->phone_verified_at) && trim((string) $user->phone) !== '') {
+            // A verified number signs in: changing it checks it's them first (Sign-in details).
+            throw ValidationException::withMessages(['phone' => 'To change your verified mobile number, use Sign-in details: we first send a code to check it\'s you.']);
+        }
         if ($phone !== $user->phone) {
             // A new number: theirs, but not verified until they sign in with it by code.
             $user->forceFill(['phone' => $phone, 'phone_verified_at' => null])->save();

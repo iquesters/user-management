@@ -11,6 +11,7 @@ use Illuminate\Support\Str;
 use Iquesters\Foundation\Support\AccountLifecycle;
 use Iquesters\Foundation\Support\UserModel;
 use Iquesters\UserManagement\Models\UserMeta;
+use Iquesters\UserManagement\Services\IdentifierResolverService;
 use Iquesters\UserManagement\Services\OtpService;
 use Iquesters\UserManagement\Services\SignIn\SignInService;
 
@@ -42,6 +43,9 @@ class AccountMerge
     /** How long a combine offer stays open after the code (minutes). */
     private const OFFER_MINUTES = 15;
 
+    /** How long a check that it's them (a code to a sign-in detail the account has) lasts. */
+    public const RECHECK_MINUTES = 10;
+
     /**
      * What is typed: an email or a mobile number, normalised, and whose it is.
      *
@@ -72,7 +76,10 @@ class AccountMerge
             return 'Enter an email address or a mobile number.';
         }
         if ($type === 'email' ? strcasecmp((string) $user->email, $value) === 0 : (string) $user->phone === $value) {
-            return 'That is already this account\'s.';
+            // Theirs but not verified yet (e.g. a mobile saved in Settings): the code verifies it.
+            $verified = $type === 'email' ? ! empty($user->email_verified_at) : ! empty($user->phone_verified_at);
+
+            return $verified ? 'That is already this account\'s, and verified.' : null;
         }
         // Google signs in by the email: a Google account's email changes in Google, not here.
         if ($type === 'email' && $user->email && self::googleId($user)) {
@@ -80,6 +87,61 @@ class AccountMerge
         }
 
         return null;
+    }
+
+    /**
+     * Replacing an email or mobile the account has (not adding one) first asks for a code to a
+     * sign-in detail it keeps: so someone holding only a session or an app token can't move the
+     * account onto their own address. The other kind when verified (the one being replaced is
+     * often the one lost), else the one being replaced. Null: no check (adding one, or no way to
+     * send a code).
+     *
+     * @return array{identifier_type: string, normalized_identifier: string, delivery_channel: string, masked_identifier: string}|null
+     */
+    public static function recheckVia(Model $user, array $resolved): ?array
+    {
+        $type = $resolved['identifier_type'];
+        $current = trim((string) ($type === 'email' ? $user->email : $user->phone));
+        if ($current === '' || self::isSame($type, $current, $resolved['normalized_identifier'])) {
+            return null;
+        }
+        $other = $type === 'email' ? 'phone' : 'email';
+        $kinds = array_unique(array_merge(self::verified($user, $other) ? [$other] : [], [$type, $other]));
+        $otp = app(OtpService::class);
+        foreach ($kinds as $kind) {
+            $value = trim((string) ($kind === 'email' ? $user->email : $user->phone));
+            if ($value === '') {
+                continue;
+            }
+            $via = self::resolve($value);
+            if ($otp->canSendBy($via['delivery_channel'])) {
+                return $via;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Step 1: the code. Replacing one the account has: first to the detail recheckVia() picks
+     * (after that code, verify() sends one to the new address: status code_sent); else to the new one.
+     *
+     * @return array{success: bool, message: string, cooldown_seconds?: int, sent_to: array, recheck: bool}
+     */
+    public static function start(Model $user, array $resolved, ?string $ip, ?string $userAgent): array
+    {
+        $key = self::recheckKey($user, $resolved);
+        $via = Cache::get($key) === 'done' ? null : self::recheckVia($user, $resolved);
+        if (! $via) {
+            return self::sendCode($resolved, $ip, $userAgent) + ['sent_to' => $resolved, 'recheck' => false];
+        }
+        $sent = self::sendCode($via, $ip, $userAgent);
+        if ($sent['success']) {
+            Cache::put($key, $via, now()->addMinutes(self::RECHECK_MINUTES));
+            $sent['message'] = 'First, to check it\'s you: enter the code we sent to '.self::where($via).'.';
+        }
+
+        return $sent + ['sent_to' => $via, 'recheck' => true];
     }
 
     /**
@@ -100,21 +162,55 @@ class AccountMerge
      *
      * @return array{status: 'refused'|'saved'|'other_account', message: string, other?: array, merge_token?: ?string, refusals?: array<int, string>}
      */
-    public static function verify(Model $user, array $resolved, string $code, ?string $ip): array
+    public static function verify(Model $user, array $resolved, string $code, ?string $ip, array $keep = []): array
     {
         $type = $resolved['identifier_type'];
         $value = $resolved['normalized_identifier'];
+        // Replacing one the account has: the code sent to the detail it keeps comes first.
+        $key = self::recheckKey($user, $resolved);
+        $state = Cache::get($key);
+        if (is_array($state)) {
+            $checked = app(OtpService::class)->verifyOtpChallenge($state['identifier_type'], $state['normalized_identifier'], $state['delivery_channel'], $code, $ip);
+            if (! $checked['success']) {
+                return ['status' => 'refused', 'message' => $checked['message'] ?? 'That code is not right.'];
+            }
+            Cache::put($key, 'done', now()->addMinutes(self::RECHECK_MINUTES));
+            $sent = self::sendCode($resolved, $ip, null);
+            if (! $sent['success']) {
+                return ['status' => 'refused', 'message' => (string) $sent['message']];
+            }
+
+            return [
+                'status' => 'code_sent',
+                'message' => 'Thanks, that\'s you. Now enter the code we sent to '.self::where($resolved).'.',
+                'masked_identifier' => $resolved['masked_identifier'],
+                'delivery_channel' => $resolved['delivery_channel'],
+                'cooldown_seconds' => (int) ($sent['cooldown_seconds'] ?? 0),
+            ];
+        }
+        if ($state !== 'done' && self::recheckVia($user, $resolved)) {
+            return ['status' => 'refused', 'message' => 'Please start again and ask for a new code.'];
+        }
+        $old = trim((string) ($type === 'email' ? $user->email : $user->phone));
+
         $checked = app(OtpService::class)->verifyOtpChallenge($type, $value, $resolved['delivery_channel'], $code, $ip);
         if (! $checked['success']) {
             return ['status' => 'refused', 'message' => $checked['message'] ?? 'That code is not right.'];
         }
 
-        $other = app(\Iquesters\UserManagement\Services\IdentifierResolverService::class)->findUserByIdentifier($type, $value);
+        $other = app(IdentifierResolverService::class)->findUserByIdentifier($type, $value);
         if (! $other || $other->is($user)) {
+            $already = $other !== null;
             self::setIdentifier($user, $type, $value);
-            Log::info('Sign-in detail added or changed', ['user_id' => $user->getKey(), 'type' => $type]);
+            Cache::forget($key);
+            Log::info($already ? 'Sign-in detail verified' : 'Sign-in detail added or changed', ['user_id' => $user->getKey(), 'type' => $type]);
+            // Replaced: the other devices are signed out, and the person is told (at the old email).
+            if (! $already && $old !== '' && ! self::isSame($type, $old, $value)) {
+                self::signOutOthers($user, $keep['token_id'] ?? null, $keep['session_id'] ?? null);
+                self::tellChanged($user, $type, $old, $value);
+            }
 
-            return ['status' => 'saved', 'message' => ($type === 'email' ? 'Email address' : 'Mobile number').' saved.'];
+            return ['status' => 'saved', 'message' => ($type === 'email' ? 'Email address' : 'Mobile number').($already ? ' verified.' : ' saved.')];
         }
 
         $what = $type === 'email' ? 'email address' : 'mobile number';
@@ -275,7 +371,7 @@ class AccountMerge
     /** What the person is shown about the other account (masked: they proved only one detail). */
     public static function describe(Model $other): array
     {
-        $resolver = app(\Iquesters\UserManagement\Services\IdentifierResolverService::class);
+        $resolver = app(IdentifierResolverService::class);
 
         return [
             'email' => $other->email ? $resolver->maskIdentifier('email', (string) $other->email) : null,
@@ -285,6 +381,67 @@ class AccountMerge
     }
 
     /** Add or change the account's email or mobile, proved by a code (so verified). */
+    /** Their other sessions and app tokens end; the one making the change stays signed in. */
+    public static function signOutOthers(Model $user, ?int $keepTokenId, ?string $keepSessionId): void
+    {
+        $keepTokens = array_filter([$keepTokenId]);
+        $meta = UserMeta::query()->where('ref_parent', $user->getKey())->where('meta_key', 'sanctum_plain_token');
+        if ($keepSessionId !== null) {
+            // The website's own token for its API calls (LoginHelper) belongs to the session kept.
+            $plain = (string) (clone $meta)->value('meta_value');
+            if (str_contains($plain, '|')) {
+                $keepTokens[] = (int) strstr($plain, '|', true);
+            }
+        } else {
+            $meta->delete();
+        }
+        if (method_exists($user, 'tokens')) {
+            $user->tokens()->when($keepTokens, fn ($q) => $q->whereNotIn('id', $keepTokens))->delete();
+        }
+        if (config('session.driver') === 'database') {
+            $table = (string) (config('session.table') ?: 'sessions');
+            if (\Illuminate\Support\Facades\Schema::hasTable($table)) {
+                DB::table($table)->where('user_id', $user->getKey())->when($keepSessionId, fn ($q) => $q->where('id', '!=', $keepSessionId))->delete();
+            }
+        }
+        // "Remember me" on other browsers stops working.
+        $user->forceFill(['remember_token' => Str::random(60)])->save();
+    }
+
+    /** The notice: to the old email when the email changed, else to the account's email. */
+    private static function tellChanged(Model $user, string $type, string $old, string $new): void
+    {
+        $resolver = app(IdentifierResolverService::class);
+        $change = $type === 'email'
+            ? 'The email address you sign in with was changed from '.$old.' to '.$resolver->maskIdentifier('email', $new).'.'
+            : 'The mobile number you sign in with was changed from '.$resolver->maskIdentifier('phone', $old).' to '.$resolver->maskIdentifier('phone', $new).'.';
+        $values = AccountEmails::valuesFor($user) + ['change' => $change];
+        AccountEmails::deliver(AccountEmails::SIGN_IN_CHANGED, $type === 'email' ? $old : (string) $user->email, $values, (int) $user->getKey());
+    }
+
+    private static function recheckKey(Model $user, array $resolved): string
+    {
+        return 'account-recheck:'.$user->getKey().':'.sha1(mb_strtolower($resolved['identifier_type'].':'.$resolved['normalized_identifier']));
+    }
+
+    private static function verified(Model $user, string $kind): bool
+    {
+        return $kind === 'email'
+            ? trim((string) $user->email) !== '' && ! empty($user->email_verified_at)
+            : trim((string) $user->phone) !== '' && ! empty($user->phone_verified_at);
+    }
+
+    private static function isSame(string $type, string $a, string $b): bool
+    {
+        return $type === 'email' ? strcasecmp($a, $b) === 0 : $a === $b;
+    }
+
+    /** "a***@x.com", or "+91 ••••0123 on WhatsApp". */
+    private static function where(array $resolved): string
+    {
+        return $resolved['masked_identifier'].($resolved['delivery_channel'] === 'whatsapp' ? ' on WhatsApp' : '');
+    }
+
     private static function setIdentifier(Model $user, string $type, string $value): void
     {
         if ($type === 'email') {

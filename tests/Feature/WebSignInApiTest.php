@@ -41,6 +41,16 @@ class WebSignInApiTest extends TestCase
         return $code;
     }
 
+    public function test_the_websites_pages_get_the_network_limit_while_recaptcha_is_off(): void
+    {
+        ConfProvider::from(Module::USER_MGMT)->update(['app_sign_in_per_ip_hourly' => 2]);
+        ConfProvider::forget();
+        $this->fromSite()->postJson(self::API.'/identify', ['identifier' => 'a@example.test'])->assertOk();
+        $this->fromSite()->postJson(self::API.'/identify', ['identifier' => 'b@example.test'])->assertOk();
+        // Without reCAPTCHA a script could send the website's Origin: the limit applies.
+        $this->fromSite()->postJson(self::API.'/identify', ['identifier' => 'c@example.test'])->assertStatus(429);
+    }
+
     public function test_identify_says_new_or_existing_without_sending_a_code(): void
     {
         $this->fromSite()->postJson(self::API.'/identify', ['identifier' => 'Nila@Example.test'])

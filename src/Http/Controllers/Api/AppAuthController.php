@@ -65,13 +65,20 @@ class AppAuthController extends Controller
     /** Session key: the email or mobile the website's identify step checked. */
     private const IDENTIFIED = 'auth_identified';
 
+    /** The codes one email or mobile may get from anywhere: this many times its per-network limit. */
+    private const ADDRESS_ANYWHERE_TIMES = 3;
+
+    /** @var array<int, string> the limits the code being sent counts towards (codeLimits(), countCode()) */
+    private array $codeKeys = [];
+
     public function __construct(private SignInService $signIn) {}
 
     /**
      * How people can sign in here, for the sign-in screens of the apps and the public website:
      * whether Google is on and its web client ID (public: Google shows it in every page that
      * uses it). The apps read it instead of keeping their own copy, so turning Google on or
-     * changing the client is a settings change only.
+     * changing the client is a settings change only. phone_codes: whether a code can go to a
+     * mobile (WhatsApp sign-in on): off, a form's mobile box offers no Verify.
      */
     public function options(): JsonResponse
     {
@@ -80,6 +87,7 @@ class AppAuthController extends Controller
 
         return ApiResponse::success([
             'google' => ['enabled' => $clientId !== '', 'client_id' => $clientId !== '' ? $clientId : null],
+            'phone_codes' => (bool) (ConfProvider::from(Module::USER_MGMT)->whatsapp_login->enabled ?? false),
         ]);
     }
 
@@ -98,7 +106,8 @@ class AppAuthController extends Controller
                 ['recaptcha_token.required' => 'Security verification failed. Please reload the page and try again.']
             );
         }
-        if (! $website && ($refused = $this->appNetworkLimit($request))) {
+        // The network limit, unless reCAPTCHA checked the request (the website, with it on).
+        if (! ($website && $this->recaptchaOn()) && ($refused = $this->appNetworkLimit($request))) {
             return $refused;
         }
         $resolved = $this->resolve($request);
@@ -145,6 +154,9 @@ class AppAuthController extends Controller
             $resolved['identifier_type'], $resolved['normalized_identifier'], $resolved['delivery_channel'],
             $status === 'existing', $request->ip(), $request->userAgent(), $request->boolean('resend')
         );
+        if ($sent['success']) {
+            $this->countCode();
+        }
 
         return $sent['success']
             ? ApiResponse::success($base + ['cooldown_seconds' => (int) ($sent['cooldown_seconds'] ?? 0)], (string) $sent['message'])
@@ -387,17 +399,19 @@ class AppAuthController extends Controller
         if ($refusal = AccountMerge::cannotChange($request->user(), $resolved)) {
             return $this->refused($refusal, 'identifier');
         }
-        $sent = AccountMerge::sendCode($resolved, $request->ip(), $request->userAgent());
+        // Replacing one the account has: the code goes first to a sign-in detail it keeps (confirm_current).
+        $sent = AccountMerge::start($request->user(), $resolved, $request->ip(), $request->userAgent());
         if (! $sent['success']) {
             return $this->refused((string) $sent['message'], 'identifier');
         }
 
         return ApiResponse::success([
             'identifier_type' => $resolved['identifier_type'],
-            'delivery_channel' => $resolved['delivery_channel'],
-            'masked_identifier' => $resolved['masked_identifier'],
+            'delivery_channel' => $sent['sent_to']['delivery_channel'],
+            'masked_identifier' => $sent['sent_to']['masked_identifier'],
+            'confirm_current' => $sent['recheck'],
             'cooldown_seconds' => (int) ($sent['cooldown_seconds'] ?? 0),
-        ], $resolved['delivery_channel'] === 'email' ? 'We emailed you a code.' : 'We sent you a code on WhatsApp.');
+        ], $sent['recheck'] ? $sent['message'] : ($resolved['delivery_channel'] === 'email' ? 'We emailed you a code.' : 'We sent you a code on WhatsApp.'));
     }
 
     /**
@@ -416,9 +430,27 @@ class AppAuthController extends Controller
         if ($refusal = AccountMerge::cannotChange($user, $resolved)) {
             return $this->refused($refusal, 'identifier');
         }
-        $result = AccountMerge::verify($user, $resolved, $request->string('code')->toString(), $request->ip());
+        $token = $user->currentAccessToken();
+        $result = AccountMerge::verify($user, $resolved, $request->string('code')->toString(), $request->ip(), [
+            'token_id' => $token instanceof \Laravel\Sanctum\PersonalAccessToken ? (int) $token->getKey() : null,
+            'session_id' => $request->hasSession() ? $request->session()->getId() : null,
+        ]);
         if ($result['status'] === 'refused') {
             return $this->refused($result['message'], 'code');
+        }
+        // The check that it's them passed; now the code sent to the new one. Apps before 0.6.4
+        // (no two_step) show it under the code box, where the new code is typed next.
+        if ($result['status'] === 'code_sent') {
+            if (! $request->boolean('two_step')) {
+                return $this->refused($result['message'], 'code');
+            }
+
+            return ApiResponse::success([
+                'status' => 'code_sent',
+                'delivery_channel' => $result['delivery_channel'],
+                'masked_identifier' => $result['masked_identifier'],
+                'cooldown_seconds' => $result['cooldown_seconds'],
+            ], $result['message']);
         }
 
         return ApiResponse::success([
@@ -571,27 +603,48 @@ class AppAuthController extends Controller
             'Too many sign-in attempts from this network. Please try again in :minutes.');
     }
 
-    /** Before a code is sent: the limits per email or mobile, and the apps' own. */
+    /**
+     * Before a code is sent: the network limit (counted on every try), then the limits a code
+     * counts towards once it is sent (countCode()): per email or mobile from this network and,
+     * looser, from anywhere (so someone else's tries can't use up all of a person's codes), and
+     * the WhatsApp limit. Only a request reCAPTCHA checked (the website, with it on) skips the
+     * network and WhatsApp limits.
+     */
     private function codeLimits(Request $request, array $resolved): ?JsonResponse
     {
-        $app = ! $this->fromWebsite($request);
-        if ($app && ($refused = $this->appNetworkLimit($request))) {
+        $unchecked = ! ($this->fromWebsite($request) && $this->recaptchaOn());
+        if ($unchecked && ($refused = $this->appNetworkLimit($request))) {
             return $refused;
         }
-        $refused = $this->hourly('auth-code-address:'.sha1(mb_strtolower($resolved['normalized_identifier'])), 'codes_per_address_hourly',
-            'Too many codes for this email or mobile. Please try again in :minutes.');
-        if ($refused || ! $app || $resolved['delivery_channel'] !== 'whatsapp') {
+        $address = sha1(mb_strtolower($resolved['normalized_identifier']));
+        $tooMany = 'Too many codes for this email or mobile. Please try again in :minutes.';
+        $this->codeKeys = [];
+        $refused = $this->hourly("auth-code-address:{$address}:".sha1((string) $request->ip()), 'codes_per_address_hourly', $tooMany, count: false)
+            ?? $this->hourly("auth-code-address:{$address}", 'codes_per_address_hourly', $tooMany, self::ADDRESS_ANYWHERE_TIMES, count: false);
+        if ($refused || ! $unchecked || $resolved['delivery_channel'] !== 'whatsapp') {
             return $refused;
         }
 
         return $this->hourly('auth-app-whatsapp', 'app_whatsapp_codes_hourly',
-            'Codes by WhatsApp are busy just now. Please use your email, or try again in :minutes.');
+            'Codes by WhatsApp are busy just now. Please use your email, or try again in :minutes.', count: false);
     }
 
-    /** Counted once an hour per key, up to the setting (0: no limit); over it, the refusal (429). */
-    private function hourly(string $key, string $setting, string $message): ?JsonResponse
+    /** A code was sent: it counts towards the limits codeLimits() checked. */
+    private function countCode(): void
     {
-        $max = (int) (ConfProvider::from(Module::USER_MGMT)->{$setting} ?? 0);
+        foreach ($this->codeKeys as $key) {
+            RateLimiter::hit($key, 3600);
+        }
+        $this->codeKeys = [];
+    }
+
+    /**
+     * An hourly limit per key: the setting (times $times; 0: no limit); over it, the refusal (429).
+     * Counted now, or ($count false) once a code is sent (countCode()).
+     */
+    private function hourly(string $key, string $setting, string $message, int $times = 1, bool $count = true): ?JsonResponse
+    {
+        $max = (int) (ConfProvider::from(Module::USER_MGMT)->{$setting} ?? 0) * $times;
         if ($max <= 0) {
             return null;
         }
@@ -601,7 +654,7 @@ class AppAuthController extends Controller
 
             return ApiResponse::error(str_replace(':minutes', $minutes === 1 ? '1 minute' : "{$minutes} minutes", $message), 429);
         }
-        RateLimiter::hit($key, 3600);
+        $count ? RateLimiter::hit($key, 3600) : $this->codeKeys[] = $key;
 
         return null;
     }

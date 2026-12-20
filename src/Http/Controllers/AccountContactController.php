@@ -8,6 +8,9 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use Iquesters\Foundation\Enums\Module;
+use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\Foundation\Support\Phone;
 use Iquesters\UserManagement\Support\AccountMerge;
 
 /**
@@ -23,25 +26,64 @@ class AccountContactController extends Controller
 
     private const OFFER = 'account_merge';
 
-    /** Step 1 (the form sits in Settings → Sign-in details). */
+    /**
+     * The person's own email and mobile and whether each is verified, for a form's email or
+     * mobile box with Verify (the user-interface form engine, "verify": "self"): theirs and
+     * verified shows a tick; anything else offers Verify.
+     */
+    public function status(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        [$code, $number] = Phone::split($user->phone);
+
+        return response()->json([
+            'email' => $user->email,
+            'email_verified' => ! empty($user->email) && ! empty($user->email_verified_at),
+            'phone_code' => $user->phone ? $code : null,
+            'phone' => $user->phone ? $number : null,
+            'phone_verified' => ! empty($user->phone) && ! empty($user->phone_verified_at),
+            // A mobile's code goes by WhatsApp: off on this site, a mobile has no Verify.
+            'phone_codes' => (bool) (ConfProvider::from(Module::USER_MGMT)->whatsapp_login->enabled ?? false),
+        ]);
+    }
+
+    /**
+     * Step 1 (the form sits in Settings → Sign-in details; a form's own email or mobile box with
+     * Verify sends "inline": the code is typed in the box, no page of its own).
+     */
     public function sendCode(Request $request): JsonResponse
     {
-        $request->validate(['identifier' => ['required', 'string', 'max:255']], ['identifier.required' => 'Enter an email address or a mobile number.']);
-        $resolved = AccountMerge::resolve($request->string('identifier')->toString());
+        $request->validate(
+            ['identifier' => ['required', 'string', 'max:255'], 'country_dial_code' => ['nullable', 'string', 'max:6']],
+            ['identifier.required' => 'Enter an email address or a mobile number.']
+        );
+        $resolved = AccountMerge::resolve($request->string('identifier')->toString(), $request->input('country_dial_code'));
         if ($refusal = AccountMerge::cannotChange($request->user(), $resolved)) {
             throw ValidationException::withMessages(['identifier' => $refusal]);
         }
-        $sent = AccountMerge::sendCode($resolved, $request->ip(), $request->userAgent());
+        // Replacing one the account has: the code goes first to a sign-in detail it keeps.
+        $sent = AccountMerge::start($request->user(), $resolved, $request->ip(), $request->userAgent());
         if (! $sent['success']) {
             throw ValidationException::withMessages(['identifier' => (string) $sent['message']]);
         }
         $request->session()->put(self::PENDING, [
             'identifier' => $resolved['normalized_identifier'],
             'type' => $resolved['identifier_type'],
-            'masked' => $resolved['masked_identifier'],
-            'channel' => $resolved['delivery_channel'],
+            'masked' => $sent['sent_to']['masked_identifier'],
+            'channel' => $sent['sent_to']['delivery_channel'],
+            'recheck' => $sent['recheck'],
         ]);
         $request->session()->forget(self::OFFER);
+
+        if ($request->boolean('inline')) {
+            return response()->json([
+                'success' => true,
+                'message' => $resolved['delivery_channel'] === 'email' ? 'We emailed you a code.' : 'We sent you a code on WhatsApp.',
+                'masked_identifier' => $resolved['masked_identifier'],
+                'delivery_channel' => $resolved['delivery_channel'],
+                'cooldown_seconds' => (int) ($sent['cooldown_seconds'] ?? 0),
+            ]);
+        }
 
         return response()->json(['success' => true, 'message' => 'Code sent.', 'redirect_url' => route('settings.contact.verify')]);
     }
@@ -66,13 +108,30 @@ class AccountContactController extends Controller
         }
         $user = $request->user();
         $resolved = AccountMerge::resolve((string) $pending['identifier']);
-        $result = AccountMerge::verify($user, $resolved, $request->string('code')->toString(), $request->ip());
+        $result = AccountMerge::verify($user, $resolved, $request->string('code')->toString(), $request->ip(), [
+            'session_id' => $request->session()->getId(),
+        ]);
 
         if ($result['status'] === 'refused') {
             throw ValidationException::withMessages(['code' => $result['message']]);
         }
+        // It's them: the page asks next for the code sent to the new email or mobile.
+        if ($result['status'] === 'code_sent') {
+            $request->session()->put(self::PENDING, [
+                'masked' => $result['masked_identifier'],
+                'channel' => $result['delivery_channel'],
+                'recheck' => false,
+            ] + $pending);
+            session()->flash('success', $result['message']);
+
+            return response()->json(['success' => true, 'status' => 'code_sent', 'message' => $result['message'], 'redirect_url' => route('settings.contact.verify')]);
+        }
         if ($result['status'] === 'saved') {
             $request->session()->forget(self::PENDING);
+            // In a form's box: the tick shows there, the page stays.
+            if ($request->boolean('inline')) {
+                return response()->json(['success' => true, 'status' => 'saved', 'message' => $result['message']]);
+            }
             session()->flash('success', $result['message']);
 
             return response()->json(['success' => true, 'message' => $result['message'], 'redirect_url' => route('settings', ['tab' => 'contact'])]);
@@ -86,7 +145,7 @@ class AccountContactController extends Controller
             'masked' => $pending['masked'],
         ]);
 
-        return response()->json(['success' => true, 'message' => $result['message'], 'redirect_url' => route('settings.contact.merge')]);
+        return response()->json(['success' => true, 'status' => 'other_account', 'message' => $result['message'], 'redirect_url' => route('settings.contact.merge')]);
     }
 
     /** Step 3's page: "Combine your accounts?" (or why they can't be). */

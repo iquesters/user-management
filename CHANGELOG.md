@@ -5,8 +5,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+### Fixed (review of #32, 19 Dec)
+- **Someone else can't use up your sign-in codes**: only codes really sent count, and `codes_per_address_hourly` is now per network, with 3 times as many from anywhere.
+- **The network and WhatsApp limits also apply to the website's pages when reCAPTCHA is off**: a script could pose as the website to skip them.
+- **Changing the email or mobile you sign in with checks it's you first** (`Support\AccountMerge::start()`, `recheckVia()`): replacing one the account has (not adding one) first sends a code to a sign-in detail it keeps: the other kind when verified (the one replaced is often the one lost), else the one being replaced. After that code, one goes to the new address (`me/contact/verify`: `status: code_sent` for clients that send `two_step: true`; older apps get it as the message under the code box). Then the other sessions and app tokens are signed out (the device making the change stays signed in), and the old email (or the account's email, when the mobile changed) gets *Your sign-in details were changed* (`AccountEmails::SIGN_IN_CHANGED`, editable in Notifications). Before, someone holding only a session or an app token could move the account onto their own address.
+- **Settings can't overwrite a verified mobile** (`Support\AccountPhone`): it is a sign-in, so it changes through Sign-in details with the check above.
+
 ### Fixed (19 Dec)
 - **Old links (ULIDs) are converted only while this module's uid migration has run**: not before `migrate`, and not after a rollback, when a redirect to the new uid found nothing (foundation `Uid::acceptLegacyFor()` with the migration's name).
+
+### Added (19 Dec): Verify on a form's own email and mobile
+- **A code verifies the account's own unverified email or mobile.** `AccountMerge::cannotChange` refuses a value that is already the account's only when it is verified too (*That is already this account's, and verified.*); otherwise the code marks it verified (*Email address verified.* / *Mobile number verified.*). Used by the forms' phone box (`verify: "self"`), and by Sign-in details.
+- **`GET settings/contact/status`** (web, `settings.contact.status`): the signed-in person's email and mobile, whether each is verified, and `phone_codes`. `settings.contact.code` and `settings.contact.verify.store` take `inline` (a JSON answer, no redirect or flash) and `country_dial_code`.
+- **`phone_codes` in `GET /api/user-management/v1/auth/options`**: whether a code can go to a mobile (WhatsApp sign-in on). Off: the forms' mobile box offers no *Verify*.
+- **The profile form (`user-profile`)**: the email has `verify: "self"`; the mobile has `codeField: "phone_code"` and `verify: "self"`. Run the user-management seeder for it to reach a site's database.
+
+### Changed (19 Dec)
+- The Sign-in details code and verify routes count their own rate limits (`throttle:10,1,settings-contact-code`, `…,settings-contact-verify`).
 
 ### Added (17 Dec)
 - **The sign-in page has a way back**: *Back to {site}* over the card.

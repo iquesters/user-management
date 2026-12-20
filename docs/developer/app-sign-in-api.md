@@ -65,6 +65,8 @@ The same accounts, codes and rules as the website's sign-in, without a browser s
 
 The account with that Google email, made on first sign-in (`accept_terms` needed then). `404` when Google sign-in is switched off; `422` when the token can't be checked.
 
+`GET options` (no token) says how one can sign in here: `{google: {enabled, client_id}, phone_codes}`. `phone_codes` is whether a code can go to a mobile (WhatsApp sign-in on); the apps hide *Verify* on a form's mobile while it is `false`.
+
 ## With the token
 
 | Call | Does |
@@ -97,10 +99,14 @@ When the wait is over (`account_deletion_days`, 30 by default) the daily `user-m
 
 ## Email, mobile and combining accounts
 
+**A form's own email or mobile** (the form-engine key `verify: "self"`) uses the same two calls: a code to the value in the box, then `me/contact/verify`. When the value is already the account's but not verified, the code verifies it (*Email address verified.*); only an already verified one is refused (*That is already this account's, and verified.*). The website does the same through `settings/contact/code` and `settings/contact/verify` with `inline: true` (a JSON answer, no redirect), and `GET settings/contact/status` says what's theirs and verified.
+
 Like Wiimo (`Support\AccountMerge`): an email or mobile is added or changed only with a code, and a person who ended up with two accounts (one by email, one by mobile) can combine them. The website has the same steps in Settings → Sign-in details.
 
 1. `POST me/contact/code` with `{"identifier": "new@example.com"}` (or a mobile, with `country_dial_code` if it has no `+`) → `{identifier_type, delivery_channel, masked_identifier, cooldown_seconds}`. Refused (`422`, `errors.identifier`) when it is not an email or a mobile, is already this account's, or is a new email for an account that signs in with Google ("Your email comes from your Google account, so it can't be changed here."). A code goes to any address: whether it has an account is not said yet, so this can't be used to look people up.
-2. `POST me/contact/verify` with `{"identifier": "…", "code": "…"}` → `status`:
+   **Replacing one the account has** (it has an email and a new email is typed; the same for a mobile): the first code goes to a sign-in detail the account keeps instead (its mobile when verified, else its current email; for a new mobile: its email when verified, else the current mobile). The answer then has `confirm_current: true`, and `delivery_channel` and `masked_identifier` are where that code went. Adding an email or mobile the account doesn't have needs no check.
+2. `POST me/contact/verify` with `{"identifier": "…", "code": "…", "two_step": true}` → `status`:
+   - `code_sent` (only after `confirm_current`): the code proved it's them; a code has now gone to the new address (`delivery_channel`, `masked_identifier`, `cooldown_seconds`). Call this again with that code. Without `two_step` (apps before 0.6.4) this comes as a `422` on `code` whose message says where the new code went.
    - `saved`: it was free and is now this account's (verified), in place of the old one. `user` is the updated person.
    - `other_account`: it belongs to another account (said only now that the code proved it is theirs). `other` is that account, masked (`email`, `phone`, `since`). `can_merge` and `merge_token` (15 minutes) when they can be combined; otherwise `refusals` (sentences): a super admin's account, one waiting to be deleted, different Google accounts, two different mobile numbers (when an email was proved) or emails (when a mobile was proved), a Google account's email.
    A wrong code: `422`, `errors.code`.

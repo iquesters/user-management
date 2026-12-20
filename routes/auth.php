@@ -1,8 +1,8 @@
 <?php
 
-use Iquesters\UserManagement\Http\Controllers\Auth\TermsController;
-use Iquesters\UserManagement\Http\Controllers\Auth\AccountDeletionController;
 use Illuminate\Support\Facades\Route;
+use Iquesters\UserManagement\Http\Controllers\AccountContactController;
+use Iquesters\UserManagement\Http\Controllers\Auth\AccountDeletionController;
 use Iquesters\UserManagement\Http\Controllers\Auth\AuthenticatedSessionController;
 use Iquesters\UserManagement\Http\Controllers\Auth\ConfirmablePasswordController;
 use Iquesters\UserManagement\Http\Controllers\Auth\EmailVerificationNotificationController;
@@ -13,9 +13,9 @@ use Iquesters\UserManagement\Http\Controllers\Auth\PasswordController;
 use Iquesters\UserManagement\Http\Controllers\Auth\PasswordResetLinkController;
 use Iquesters\UserManagement\Http\Controllers\Auth\RegisteredUserController;
 use Iquesters\UserManagement\Http\Controllers\Auth\SetupController;
+use Iquesters\UserManagement\Http\Controllers\Auth\TermsController;
 use Iquesters\UserManagement\Http\Controllers\Auth\UnifiedAuthController;
 use Iquesters\UserManagement\Http\Controllers\Auth\VerifyEmailController;
-use Iquesters\UserManagement\Http\Controllers\AccountContactController;
 use Iquesters\UserManagement\Http\Controllers\DashboardController;
 use Iquesters\UserManagement\Http\Controllers\MediaController;
 use Iquesters\UserManagement\Http\Controllers\ProfileController;
@@ -110,9 +110,11 @@ Route::middleware('web')->group(function () {
 
         // Settings → Sign-in details: add or change the email or mobile (a code proves it); combine accounts.
         Route::prefix('settings/contact')->name('settings.contact.')->group(function () {
-            Route::post('code', [AccountContactController::class, 'sendCode'])->middleware('throttle:10,1')->name('code');
+            Route::post('code', [AccountContactController::class, 'sendCode'])->middleware('throttle:10,1,settings-contact-code')->name('code');
+            // A form's own email or mobile box with Verify: theirs, and is it verified?
+            Route::get('status', [AccountContactController::class, 'status'])->name('status');
             Route::get('verify', [AccountContactController::class, 'showVerify'])->name('verify');
-            Route::post('verify', [AccountContactController::class, 'verify'])->middleware('throttle:10,1')->name('verify.store');
+            Route::post('verify', [AccountContactController::class, 'verify'])->middleware('throttle:10,1,settings-contact-verify')->name('verify.store');
             Route::get('merge', [AccountContactController::class, 'showMerge'])->name('merge');
             Route::post('merge', [AccountContactController::class, 'merge'])->name('merge.store');
             Route::get('cancel', [AccountContactController::class, 'cancel'])->name('cancel');

@@ -673,6 +673,12 @@ class OtpService
         return ConfProvider::from(Module::USER_MGMT)->whatsapp_login;
     }
 
+    /** Whether codes can be sent this way just now (email always; WhatsApp when switched on). */
+    public function canSendBy(string $deliveryChannel): bool
+    {
+        return $this->isChannelEnabled($deliveryChannel);
+    }
+
     protected function isChannelEnabled(string $deliveryChannel): bool
     {
         if ($deliveryChannel === 'email') {

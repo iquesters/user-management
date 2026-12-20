@@ -982,12 +982,13 @@ class UserManagementSeeder extends BaseSeeder
                         ['value' => 'unknown', 'label' => 'Unknown'],
                     ],
                 ],
-                ['id' => 'email', 'label' => 'Email', 'type' => 'email', 'readonly' => true, 'helperText' => 'To add or change it, use Sign-in details: a code is sent to it first.'],
+                ['id' => 'email', 'label' => 'Email', 'type' => 'email', 'readonly' => true, 'helperText' => 'To add or change it, use Sign-in details: a code is sent to it first.', 'verify' => 'self'],
                 ['id' => 'email_status', 'label' => 'Email verification', 'type' => 'text', 'display' => 'badge', 'showIn' => ['view']],
                 // Mobile: the country code and the number, as on every other form. Saving it makes it
                 // theirs (forms prefill it); a new number is verified once they sign in with it by code.
                 ['id' => 'phone_code', 'label' => 'Country code', 'type' => 'select', 'default' => '+91', 'options' => \Iquesters\Foundation\Support\Phone::options()],
-                ['id' => 'phone', 'label' => 'Mobile', 'type' => 'tel', 'maxLength' => 20, 'placeholder' => 'e.g. 98000 00000', 'autocomplete' => 'tel-national', 'helperText' => 'Forms (events, membership, donations) fill it in for you. You can also sign in with it: a code is sent to this number.'],
+                // The country code in the box; Verify (a code by WhatsApp), then a green tick.
+                ['id' => 'phone', 'label' => 'Mobile', 'type' => 'tel', 'maxLength' => 20, 'placeholder' => 'e.g. 98000 00000', 'autocomplete' => 'tel-national', 'codeField' => 'phone_code', 'verify' => 'self', 'helperText' => 'Forms (events, membership, donations) fill it in for you. You can also sign in with it: a code is sent to this number.'],
                 [
                     'id' => 'theme',
                     'label' => 'Theme',
