@@ -19,6 +19,12 @@ class OtpService
 {
     use Loggable;
 
+    /**
+     * The codes one address may get from anywhere: this many times its limit per network, so
+     * someone else asking for a person's codes can't use up all of them.
+     */
+    public const ADDRESS_ANYWHERE_TIMES = 3;
+
     public function __construct(
         protected IdentifierResolverService $identifierResolverService,
         protected PhoneNumberService $phoneNumberService
@@ -482,7 +488,8 @@ class OtpService
 
     /**
      * @param  array{success:bool,message:string,cooldown_seconds:int}  $genericResponse
-     * @return array{success:bool,message:string,cooldown_seconds:int,limited?:bool}
+     * @return array{success:bool,message:string,cooldown_seconds:int,limited?:bool,sent?:bool}
+     *   sent: a code really went out now (not within the cooldown of the last one, not limited).
      *   limited: a send limit stopped it (nothing was sent). Sign-in still answers as if sent, so
      *   it can't tell who has an account; a signed-in person's own check says so (AccountMerge).
      */
@@ -502,7 +509,7 @@ class OtpService
         $maskedIdentifier = $this->identifierResolverService->maskIdentifier($identifierType, $identifierValue);
         $cooldownSeconds = (int) ($config->resend_cooldown_seconds ?? 60);
 
-        if ($this->isPerIdentifierRateLimited($deliveryChannel, $identifierType, $identifierValue, (int) $config->max_send_per_hour)) {
+        if ($this->isPerIdentifierRateLimited($deliveryChannel, $identifierType, $identifierValue, (int) $config->max_send_per_hour, $requestIp)) {
             static::logWarning('OTP send blocked by per-identifier rate limit.', [
                 'auth_method' => $deliveryChannel.'_otp',
                 'operation' => $authOperation,
@@ -660,6 +667,7 @@ class OtpService
             'success' => true,
             'message' => $successMessage,
             'cooldown_seconds' => $cooldownSeconds,
+            'sent' => true,
         ];
     }
 
@@ -713,9 +721,13 @@ class OtpService
         return (string) random_int($min, $max);
     }
 
-    protected function isPerIdentifierRateLimited(string $deliveryChannel, string $identifierType, string $identifierValue, int $maxAttempts): bool
+    /** So many codes for one address from one network; from anywhere, ADDRESS_ANYWHERE_TIMES as many. */
+    protected function isPerIdentifierRateLimited(string $deliveryChannel, string $identifierType, string $identifierValue, int $maxAttempts, ?string $requestIp = null): bool
     {
-        return RateLimiter::tooManyAttempts($this->perIdentifierLimiterKey($deliveryChannel, $identifierType, $identifierValue), $maxAttempts);
+        $anywhere = $this->perIdentifierLimiterKey($deliveryChannel, $identifierType, $identifierValue);
+
+        return RateLimiter::tooManyAttempts($anywhere, $maxAttempts * self::ADDRESS_ANYWHERE_TIMES)
+            || RateLimiter::tooManyAttempts($anywhere.':from:'.$requestIp, $maxAttempts);
     }
 
     protected function isPerIpRateLimited(string $deliveryChannel, string $requestIp, int $maxAttempts): bool
@@ -731,7 +743,9 @@ class OtpService
     protected function hitSendRateLimiters(string $deliveryChannel, string $identifierType, string $identifierValue, ?string $requestIp): void
     {
         $decaySeconds = 3600;
-        RateLimiter::hit($this->perIdentifierLimiterKey($deliveryChannel, $identifierType, $identifierValue), $decaySeconds);
+        $address = $this->perIdentifierLimiterKey($deliveryChannel, $identifierType, $identifierValue);
+        RateLimiter::hit($address, $decaySeconds);
+        RateLimiter::hit($address.':from:'.$requestIp, $decaySeconds);
         RateLimiter::hit($this->globalLimiterKey($deliveryChannel), $decaySeconds);
 
         if ($requestIp) {

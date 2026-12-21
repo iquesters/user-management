@@ -125,6 +125,27 @@ class AppSignInApiTest extends TestCase
             ->assertCreated();
     }
 
+    public function test_someone_elses_requests_leave_a_person_their_codes(): void
+    {
+        $sent = fn () => OtpAttempt::query()->where('identifier_value', 'asha@example.test')->count();
+        $ask = fn (string $ip) => $this->withServerVariables(['REMOTE_ADDR' => $ip])->postJson(self::API.'/code/request', ['identifier' => 'asha@example.test', 'resend' => true]);
+
+        // With the default settings: another network asks for 5, more than a cooldown apart.
+        $ask('10.0.0.66')->assertOk();
+        $ask('10.0.0.66')->assertOk(); // within the cooldown: nothing sent, nothing counted
+        foreach (range(2, 5) as $i) {
+            $this->travel(2)->minutes();
+            $ask('10.0.0.66')->assertOk();
+        }
+        $this->travel(2)->minutes();
+        $this->assertSame(5, $sent());
+        $ask('10.0.0.66')->assertStatus(429);
+
+        // The person, from their own network: a real code.
+        $ask('10.0.0.1')->assertOk();
+        $this->assertSame(6, $sent());
+    }
+
     public function test_codes_have_hourly_limits_per_address_and_for_app_requests_per_network(): void
     {
         ConfProvider::from(Module::USER_MGMT)->update(['codes_per_address_hourly' => 2, 'app_sign_in_per_ip_hourly' => 3]);
@@ -133,12 +154,13 @@ class AppSignInApiTest extends TestCase
 
         // One email: 2 codes an hour, from anywhere; the third is refused, and says when to try again.
         $ask('asha@example.test')->assertOk();
+        $this->travel(2)->minutes(); // past the first code's cooldown: a second one is sent
         $ask('asha@example.test')->assertOk();
-        $ask('asha@example.test')->assertStatus(429)->assertJsonPath('message', 'Too many codes for this email or mobile. Please try again in 60 minutes.');
+        $ask('asha@example.test')->assertStatus(429)->assertJsonPath('message', 'Too many codes for this email or mobile. Please try again in 58 minutes.');
 
         // The apps' requests from one network: 3 an hour (identify and codes together; the three above).
         $this->postJson(self::API.'/identify', ['identifier' => 'ben@example.test'])->assertStatus(429)
-            ->assertJsonPath('message', 'Too many sign-in attempts from this network. Please try again in 60 minutes.');
+            ->assertJsonPath('message', 'Too many sign-in attempts from this network. Please try again in 58 minutes.');
         // Someone else's tries don't use up all of a person's codes: from another network, 2 more
         // (up to 3 times the limit from anywhere).
         $this->withServerVariables(['REMOTE_ADDR' => '10.9.9.9'])->postJson(self::API.'/code/request', ['identifier' => 'asha@example.test', 'resend' => true])->assertOk();

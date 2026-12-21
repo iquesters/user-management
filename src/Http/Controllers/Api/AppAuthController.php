@@ -15,6 +15,7 @@ use Iquesters\Foundation\System\Http\ApiResponse;
 use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Helpers\LoginHelper;
 use Iquesters\UserManagement\Rules\RecaptchaRule;
+use Iquesters\UserManagement\Services\OtpService;
 use Iquesters\UserManagement\Services\SignIn\SignInOutcome;
 use Iquesters\UserManagement\Services\SignIn\SignInService;
 use Iquesters\UserManagement\Support\AccountDeletion;
@@ -64,9 +65,6 @@ class AppAuthController extends Controller
 
     /** Session key: the email or mobile the website's identify step checked. */
     private const IDENTIFIED = 'auth_identified';
-
-    /** The codes one email or mobile may get from anywhere: this many times its per-network limit. */
-    private const ADDRESS_ANYWHERE_TIMES = 3;
 
     /** @var array<int, string> the limits the code being sent counts towards (codeLimits(), countCode()) */
     private array $codeKeys = [];
@@ -154,7 +152,8 @@ class AppAuthController extends Controller
             $resolved['identifier_type'], $resolved['normalized_identifier'], $resolved['delivery_channel'],
             $status === 'existing', $request->ip(), $request->userAgent(), $request->boolean('resend')
         );
-        if ($sent['success']) {
+        // Not one held back (the last code's cooldown, a send limit).
+        if (! empty($sent['sent'])) {
             $this->countCode();
         }
 
@@ -620,7 +619,7 @@ class AppAuthController extends Controller
         $tooMany = 'Too many codes for this email or mobile. Please try again in :minutes.';
         $this->codeKeys = [];
         $refused = $this->hourly("auth-code-address:{$address}:".sha1((string) $request->ip()), 'codes_per_address_hourly', $tooMany, count: false)
-            ?? $this->hourly("auth-code-address:{$address}", 'codes_per_address_hourly', $tooMany, self::ADDRESS_ANYWHERE_TIMES, count: false);
+            ?? $this->hourly("auth-code-address:{$address}", 'codes_per_address_hourly', $tooMany, OtpService::ADDRESS_ANYWHERE_TIMES, count: false);
         if ($refused || ! $unchecked || $resolved['delivery_channel'] !== 'whatsapp') {
             return $refused;
         }
