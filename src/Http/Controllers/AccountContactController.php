@@ -78,9 +78,15 @@ class AccountContactController extends Controller
         if ($request->boolean('inline')) {
             return response()->json([
                 'success' => true,
-                'message' => $resolved['delivery_channel'] === 'email' ? 'We emailed you a code.' : 'We sent you a code on WhatsApp.',
-                'masked_identifier' => $resolved['masked_identifier'],
-                'delivery_channel' => $resolved['delivery_channel'],
+                // Where the code really went: to check it's them, first to a detail they have.
+                'message' => match (true) {
+                    $sent['recheck'] => 'First, to check it\'s you, we sent a code to a sign-in detail you have.',
+                    $resolved['delivery_channel'] === 'email' => 'We emailed you a code.',
+                    default => 'We sent you a code on WhatsApp.',
+                },
+                'masked_identifier' => $sent['sent_to']['masked_identifier'],
+                'delivery_channel' => $sent['sent_to']['delivery_channel'],
+                'confirm_current' => $sent['recheck'],
                 'cooldown_seconds' => (int) ($sent['cooldown_seconds'] ?? 0),
             ]);
         }
@@ -122,6 +128,14 @@ class AccountContactController extends Controller
                 'channel' => $result['delivery_channel'],
                 'recheck' => false,
             ] + $pending);
+            if ($request->boolean('inline')) {
+                return response()->json([
+                    'success' => true, 'status' => 'code_sent', 'message' => $result['message'],
+                    'masked_identifier' => $result['masked_identifier'],
+                    'delivery_channel' => $result['delivery_channel'],
+                    'cooldown_seconds' => $result['cooldown_seconds'],
+                ]);
+            }
             session()->flash('success', $result['message']);
 
             return response()->json(['success' => true, 'status' => 'code_sent', 'message' => $result['message'], 'redirect_url' => route('settings.contact.verify')]);

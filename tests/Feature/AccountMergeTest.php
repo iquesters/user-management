@@ -342,6 +342,24 @@ class AccountMergeTest extends TestCase
         $this->assertSame('+919800000009', $user->fresh()->phone);
     }
 
+    public function test_a_forms_own_verify_names_the_address_each_code_went_to(): void
+    {
+        $user = $this->makeUser('user', ['name' => 'Asha Roy', 'email' => 'asha@example.test', 'email_verified_at' => now(), 'phone' => null, 'phone_verified_at' => null]);
+        $masked = fn (string $email) => AccountMerge::resolve($email)['masked_identifier'];
+        $this->actingAs($user);
+
+        $this->postJson('/settings/contact/code', ['identifier' => 'new@example.test', 'inline' => true])->assertOk()
+            ->assertJsonPath('confirm_current', true)
+            ->assertJsonPath('masked_identifier', $masked('asha@example.test'));
+        $this->postJson('/settings/contact/verify', ['code' => $this->knownCode('asha@example.test'), 'inline' => true])->assertOk()
+            ->assertJsonPath('status', 'code_sent')
+            ->assertJsonPath('masked_identifier', $masked('new@example.test'))
+            ->assertJsonMissingPath('redirect_url');
+        $this->postJson('/settings/contact/verify', ['code' => $this->knownCode('new@example.test'), 'inline' => true])->assertOk()
+            ->assertJsonPath('status', 'saved');
+        $this->assertSame('new@example.test', $user->fresh()->email);
+    }
+
     public function test_an_older_app_gets_the_second_step_under_the_code_box(): void
     {
         $user = $this->makeUser('user', ['name' => 'Asha Roy', 'email' => 'asha@example.test', 'email_verified_at' => now(), 'phone' => null, 'phone_verified_at' => null]);
