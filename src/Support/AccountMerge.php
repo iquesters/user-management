@@ -93,11 +93,11 @@ class AccountMerge
     }
 
     /**
-     * Replacing an email or mobile the account has (not adding one) first asks for a code to a
-     * sign-in detail it keeps: so someone holding only a session or an app token can't move the
-     * account onto their own address. The other kind when verified (the one being replaced is
-     * often the one lost), else the one being replaced. Null: no check (adding one, or no way to
-     * send a code).
+     * Adding or replacing a sign-in detail first asks for a code to one the account has: so
+     * someone holding only a session or an app token can't sign in with, or move the account
+     * onto, their own address. The other kind when verified (the one being replaced is often the
+     * one lost); replacing, else the one being replaced. Null: no check (nothing verified yet to
+     * send it to, or no way to send a code).
      *
      * @return array{identifier_type: string, normalized_identifier: string, delivery_channel: string, masked_identifier: string}|null
      */
@@ -105,11 +105,9 @@ class AccountMerge
     {
         $type = $resolved['identifier_type'];
         $current = trim((string) ($type === 'email' ? $user->email : $user->phone));
-        if ($current === '' || self::isSame($type, $current, $resolved['normalized_identifier'])) {
-            return null;
-        }
+        $replacing = $current !== '' && ! self::isSame($type, $current, $resolved['normalized_identifier']);
         $other = $type === 'email' ? 'phone' : 'email';
-        $kinds = array_unique(array_merge(self::verified($user, $other) ? [$other] : [], [$type, $other]));
+        $kinds = array_unique(array_merge(self::verified($user, $other) ? [$other] : [], $replacing ? [$type, $other] : []));
         $otp = app(OtpService::class);
         foreach ($kinds as $kind) {
             $value = trim((string) ($kind === 'email' ? $user->email : $user->phone));
@@ -126,7 +124,7 @@ class AccountMerge
     }
 
     /**
-     * Step 1: the code. Replacing one the account has: first to the detail recheckVia() picks
+     * Step 1: the code. With a sign-in detail to check with: first to the one recheckVia() picks
      * (after that code, verify() sends one to the new address: status code_sent); else to the new one.
      *
      * @return array{success: bool, message: string, cooldown_seconds?: int, sent_to: array, recheck: bool}
@@ -176,7 +174,7 @@ class AccountMerge
     {
         $type = $resolved['identifier_type'];
         $value = $resolved['normalized_identifier'];
-        // Replacing one the account has: the code sent to the detail it keeps comes first.
+        // The code sent to a sign-in detail it has comes first (recheckVia()).
         $key = self::recheckKey($user, $resolved);
         $state = Cache::get($key);
         if (is_array($state)) {
@@ -218,6 +216,8 @@ class AccountMerge
             if (! $already && $old !== '' && ! self::isSame($type, $old, $value)) {
                 self::signOutOthers($user, $keep['token_id'] ?? null, $keep['session_id'] ?? null);
                 self::tellChanged($user, $type, $old, $value);
+            } elseif ($old === '') {
+                self::tellChanged($user, $type, '', $value);
             }
 
             return ['status' => 'saved', 'message' => ($type === 'email' ? 'Email address' : 'Mobile number').($already ? ' verified.' : ' saved.')];
@@ -444,15 +444,28 @@ class AccountMerge
         }
     }
 
-    /** The notice: to the old email when the email changed, else to the account's email. */
-    private static function tellChanged(Model $user, string $type, string $old, string $new): void
+    /**
+     * The notice of a sign-in detail changed, added ($old empty) or removed ($new empty): to the
+     * old email when the email changed, else to the account's email (an email added: nobody else
+     * to tell).
+     */
+    public static function tellChanged(Model $user, string $type, string $old, string $new): void
     {
         $resolver = app(IdentifierResolverService::class);
-        $change = $type === 'email'
-            ? 'The email address you sign in with was changed from '.$old.' to '.$resolver->maskIdentifier('email', $new).'.'
-            : 'The mobile number you sign in with was changed from '.$resolver->maskIdentifier('phone', $old).' to '.$resolver->maskIdentifier('phone', $new).'.';
-        $values = AccountEmails::valuesFor($user) + ['change' => $change];
-        AccountEmails::deliver(AccountEmails::SIGN_IN_CHANGED, $type === 'email' ? $old : (string) $user->email, $values, (int) $user->getKey());
+        $what = $type === 'email' ? 'email address' : 'mobile number';
+        $oldShown = $type === 'email' || $old === '' ? $old : $resolver->maskIdentifier('phone', $old);
+        $newShown = $new === '' ? '' : $resolver->maskIdentifier($type, $new);
+        $change = match (true) {
+            $old === '' => "The {$what} {$newShown} was added to your account: it can sign in now.",
+            $new === '' => "The {$what} {$oldShown} was removed from your account: it no longer signs in.",
+            default => "The {$what} you sign in with was changed from {$oldShown} to {$newShown}. We signed you out on your other devices.",
+        };
+        AccountEmails::deliver(
+            AccountEmails::SIGN_IN_CHANGED,
+            $type === 'email' ? $old : (string) $user->email,
+            AccountEmails::valuesFor($user) + ['change' => $change],
+            (int) $user->getKey()
+        );
     }
 
     private static function recheckKey(Model $user, array $resolved): string

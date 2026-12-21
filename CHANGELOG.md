@@ -5,6 +5,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+### Fixed (review, 21 Dec)
+- **"Check it's you" can't be passed with a mobile just added** (`AccountMerge::recheckVia()`): adding an email or mobile, or verifying one saved earlier, first sends a code to a verified sign-in detail the account has, as replacing one does (`confirm_current`, `code_sent`). Before, someone holding only a session or an app token could add their own mobile, sign in with it, and use it to approve changing the email.
+- **A mobile saved in Settings** (`AccountPhone`): where codes go to mobiles, a new number on an account with a verified email is added in Sign-in details (it would sign in); a verified mobile is removed only when a verified email is left.
+- **An added or removed mobile is told** to the account's email (*Your sign-in details were changed*); being signed out on other devices is part of `{{change}}` now, as only a replaced detail does that.
+
 ### Changed (21 Dec)
 - **"Merge" instead of "Combine"** in every message, button and email about two accounts of one person (offer, refusals, Sign-in details, the two emails: *Your … accounts were merged*, *… merged into another account*). Emails already saved in Notifications keep their wording until edited there.
 

@@ -4,7 +4,10 @@ namespace Iquesters\UserManagement\Tests\Feature;
 
 use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Support\Facades\Hash;
+use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\AccountLifecycle;
+use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\UserManagement\Contracts\WhatsAppOtpSender;
 use Iquesters\UserManagement\Database\Seeders\UserManagementSeeder;
 use Iquesters\UserManagement\Models\OtpAttempt;
 use Iquesters\UserManagement\Models\UserMeta;
@@ -291,6 +294,52 @@ class AccountMergeTest extends TestCase
         $this->assertSame('new@example.test', $user->fresh()->email);
         $this->assertSame(['app:x#Phone'], $user->tokens()->pluck('name')->all(), 'only this device stays signed in');
         $this->assertNotEmpty(array_filter($this->sentSubjects(), fn ($s) => str_contains($s, 'sign-in details were changed')));
+    }
+
+    /** Codes to mobiles on, sent nowhere. */
+    private function whatsAppCodes(): void
+    {
+        ConfProvider::from(Module::USER_MGMT)->update(['whatsapp_login' => ['enabled' => true]]);
+        app()->instance(WhatsAppOtpSender::class, new class implements WhatsAppOtpSender
+        {
+            public function sendOtp(string $recipient, string $otp, array $context = []): array
+            {
+                return ['delivery_status' => 'sent'];
+            }
+        });
+    }
+
+    public function test_adding_a_mobile_checks_its_them_first_and_tells_the_email(): void
+    {
+        $this->whatsAppCodes();
+        $user = $this->makeUser('user', ['name' => 'Asha Roy', 'email' => 'asha@example.test', 'email_verified_at' => now(), 'phone' => null, 'phone_verified_at' => null]);
+        $token = $user->createToken('app:x#Phone', ['app'])->plainTextToken;
+        $verify = fn (string $code) => $this->withToken($token)->postJson(self::API.'/me/contact/verify', ['identifier' => '+919800000009', 'code' => $code, 'two_step' => true]);
+
+        // A code to the email first: with only a stolen token there is no way on.
+        $this->withToken($token)->postJson(self::API.'/me/contact/code', ['identifier' => '+919800000009'])->assertOk()
+            ->assertJsonPath('response_schema.data.confirm_current', true)
+            ->assertJsonPath('response_schema.data.delivery_channel', 'email');
+        $this->assertSame(0, OtpAttempt::query()->where('identifier_value', '+919800000009')->count());
+        // Nor by saving it in Settings: it would sign in.
+        $this->withToken($token)->patchJson(self::API.'/me', ['name' => 'Asha Roy', 'phone_code' => '+91', 'phone' => '9800000009'])
+            ->assertStatus(422)->assertJsonValidationErrors('phone', 'response_schema.errors');
+        $this->assertNull($user->fresh()->phone);
+
+        $verify($this->knownCode('asha@example.test'))->assertOk()->assertJsonPath('response_schema.data.status', 'code_sent');
+        $verify($this->knownCode('+919800000009'))->assertOk()->assertJsonPath('response_schema.data.status', 'saved');
+        $this->assertSame('+919800000009', $user->fresh()->phone);
+        $changed = fn () => count(array_filter($this->sentSubjects(), fn ($s) => str_contains($s, 'sign-in details were changed')));
+        $this->assertSame(1, $changed(), 'the email is told');
+
+        // Removed: told too. Not when no verified email is left to sign in with.
+        $this->withToken($token)->patchJson(self::API.'/me', ['name' => 'Asha Roy', 'phone_code' => '+91', 'phone' => ''])->assertOk();
+        $this->assertNull($user->fresh()->phone);
+        $this->assertSame(2, $changed());
+        $user->fresh()->forceFill(['phone' => '+919800000009', 'phone_verified_at' => now(), 'email_verified_at' => null])->save();
+        $this->app['auth']->forgetGuards();
+        $this->withToken($token)->patchJson(self::API.'/me', ['name' => 'Asha Roy', 'phone_code' => '+91', 'phone' => ''])->assertStatus(422);
+        $this->assertSame('+919800000009', $user->fresh()->phone);
     }
 
     public function test_an_older_app_gets_the_second_step_under_the_code_box(): void

@@ -106,11 +106,11 @@ class AccountEmails
             ],
             self::SIGN_IN_CHANGED => [
                 'label' => 'Sign-in details changed',
-                'description' => 'Sent when the email or mobile someone signs in with is changed: to the old email, or to their email when the mobile changed.',
+                'description' => 'Sent when the email or mobile someone signs in with is changed, added or removed: to the old email, or to their email when it is the mobile.',
                 'subject' => 'Your {{app}} sign-in details were changed',
-                'body' => "Hi {{name}},\n\n{{change}}\n\nWe signed you out of {{app}} on your other devices. If this was you, there is nothing more to do.\n\nIf this was not you, reply to this email right away so we can secure your account.\n\nThe {{app}} team",
-                'variables' => $vars + ['change' => 'What changed (from, to)'],
-                'sample' => $sample + ['change' => 'The email address you sign in with was changed from asha@example.com to as***@example.org.'],
+                'body' => "Hi {{name}},\n\n{{change}}\n\nIf this was you, there is nothing more to do.\n\nIf this was not you, reply to this email right away so we can secure your account.\n\nThe {{app}} team",
+                'variables' => $vars + ['change' => 'What changed (from, to; added; removed)'],
+                'sample' => $sample + ['change' => 'The email address you sign in with was changed from asha@example.com to as***@example.org. We signed you out on your other devices.'],
             ],
         ];
     }
