@@ -34,7 +34,7 @@ class AccountPhone
         $phone = app(IdentifierResolverService::class)->normalizePhone((string) Phone::format($code ?: '+91', $number));
         $taken = $user::query()->where('phone', $phone)->whereKeyNot($user->getKey())->exists();
         if ($taken) {
-            throw ValidationException::withMessages(['phone' => 'This mobile number is linked to another account.']);
+            throw ValidationException::withMessages(['phone' => 'This mobile number is linked to another account. If it\'s yours too, add it in Sign-in details: we send it a code, then you can merge the two accounts.']);
         }
         if ($phone !== $user->phone && ! empty($user->phone_verified_at) && trim((string) $user->phone) !== '') {
             // A verified number signs in: changing it checks it's them first (Sign-in details).

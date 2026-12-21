@@ -16,6 +16,9 @@ class SignInCodeEmail
 {
     public const TYPE = 'auth.sign_in_code';
 
+    /** The code that confirms an email added to an account (a form's Verify, Sign-in details). */
+    public const VERIFY_TYPE = 'auth.verify_code';
+
     private const TYPES = 'Iquesters\Notifications\Support\NotificationTypes';
 
     private const SENDER = 'Iquesters\Notifications\Notifications';
@@ -46,6 +49,20 @@ class SignInCodeEmail
                 'body' => "Hi there,\n\nHere's your code to sign in to **{{app}}**:\n\n## {{code}}\n\nJust enter it on the sign-in page. It works for the next **{{minutes}} minutes** and only once.\n\n**Didn't try to sign in?** No need to worry: simply ignore this email. Nobody can get into your account without this code.\n\nSee you soon,  \nThe {{app}} team",
             ]],
         ]);
+        app(self::TYPES)->register(self::VERIFY_TYPE, [
+            'label' => 'Email confirmation code',
+            'description' => 'The code that confirms an email address someone adds to their account (a form\'s Verify, or Sign-in details). Always sent; the code itself is never kept in Sent messages.',
+            'module' => 'user-management',
+            'platform' => true,
+            'required' => true,
+            'secret' => ['code'],
+            'variables' => ['code' => 'The code', 'minutes' => 'How long it is valid (minutes)', 'app' => 'The app\'s name'],
+            'sample' => ['code' => '482913', 'minutes' => '10', 'app' => 'TTV Alumni'],
+            'defaults' => ['email' => [
+                'subject' => '{{code}} is your code to confirm your email for {{app}}',
+                'body' => "Hi there,\n\nHere's your code to confirm this email address for your **{{app}}** account:\n\n## {{code}}\n\nEnter it where you asked for it (the form you're filling in, or Sign-in details). It works for the next **{{minutes}} minutes** and only once.\n\n**Didn't ask for this?** Simply ignore this email: nothing changes without this code.\n\nThe {{app}} team",
+            ]],
+        ]);
     }
 
     /**
@@ -54,11 +71,11 @@ class SignInCodeEmail
      * seconds with Gmail). A failure is logged (and in Sent messages); the person
      * presses Resend.
      */
-    public static function send(string $email, string $code, ?int $userId = null): void
+    public static function send(string $email, string $code, ?int $userId = null, bool $verify = false): void
     {
-        dispatch(function () use ($email, $code, $userId) {
+        dispatch(function () use ($email, $code, $userId, $verify) {
             try {
-                self::sendNow($email, $code, $userId);
+                self::sendNow($email, $code, $userId, $verify);
             } catch (\Throwable $e) {
                 \Illuminate\Support\Facades\Log::error('Sign-in code email not sent: '.$e->getMessage());
             }
@@ -70,18 +87,18 @@ class SignInCodeEmail
      *
      * @throws \Throwable when it can't be sent
      */
-    public static function sendNow(string $email, string $code, ?int $userId = null): void
+    public static function sendNow(string $email, string $code, ?int $userId = null, bool $verify = false): void
     {
         $values = ['code' => $code, 'minutes' => (string) self::minutes(), 'app' => self::appName()];
 
         if (self::viaNotifications()) {
-            (self::SENDER)::sendNow(self::TYPE, null, ['email' => $email, 'user_id' => $userId], $values);
+            (self::SENDER)::sendNow($verify ? self::VERIFY_TYPE : self::TYPE, null, ['email' => $email, 'user_id' => $userId], $values);
 
             return;
         }
 
-        $subject = $code.' is your '.$values['app'].' sign-in code';
-        Mail::html(view('usermanagement::emails.sign-in-code', $values + ['logoUrl' => self::appLogoUrl(), 'subject' => $subject])->render(), function ($message) use ($email, $subject, $values) {
+        $subject = $verify ? $code.' is your code to confirm your email for '.$values['app'] : $code.' is your '.$values['app'].' sign-in code';
+        Mail::html(view('usermanagement::emails.sign-in-code', $values + ['logoUrl' => self::appLogoUrl(), 'subject' => $subject, 'verify' => $verify])->render(), function ($message) use ($email, $subject, $values) {
             $message->to($email)->subject($subject)->from(config('mail.from.address'), $values['app']);
         });
     }

@@ -17,7 +17,7 @@ use Iquesters\UserManagement\Support\AccountMerge;
  * Settings → Sign-in details on the website (Support\AccountMerge), three form schemas:
  *   1. "account-contact"        the new email or mobile → a code to it
  *   2. "account-contact-verify" the code → saved, or another account's: step 3
- *   3. "account-merge"          the box ticked → that account is combined into this one
+ *   3. "account-merge"          the box ticked → that account is merged into this one
  * What is being changed waits in the session between the steps.
  */
 class AccountContactController extends Controller
@@ -148,7 +148,7 @@ class AccountContactController extends Controller
         return response()->json(['success' => true, 'status' => 'other_account', 'message' => $result['message'], 'redirect_url' => route('settings.contact.merge')]);
     }
 
-    /** Step 3's page: "Combine your accounts?" (or why they can't be). */
+    /** Step 3's page: "Merge your accounts?" (or why they can't be). */
     public function showMerge(Request $request): View|RedirectResponse
     {
         $offer = $request->session()->get(self::OFFER);
@@ -161,7 +161,7 @@ class AccountContactController extends Controller
 
     public function merge(Request $request): JsonResponse
     {
-        $request->validate(['accept_terms' => ['accepted']], ['accept_terms.accepted' => 'Please tick the box to combine the accounts.']);
+        $request->validate(['accept_terms' => ['accepted']], ['accept_terms.accepted' => 'Please tick the box to merge the accounts.']);
         $offer = $request->session()->get(self::OFFER);
         try {
             $notes = AccountMerge::merge($request->user(), (string) ($offer['token'] ?? ''));
@@ -169,7 +169,7 @@ class AccountContactController extends Controller
             throw ValidationException::withMessages(['accept_terms' => $e->getMessage()]);
         }
         $request->session()->forget([self::PENDING, self::OFFER]);
-        $message = trim('Your accounts were combined. Your registrations, payments and memberships are now in one place. '.implode(' ', $notes));
+        $message = trim('Your accounts were merged. Your registrations, payments and memberships are now in one place. '.implode(' ', $notes));
         session()->flash('success', $message);
 
         return response()->json(['success' => true, 'message' => $message, 'redirect_url' => route('settings', ['tab' => 'contact'])]);

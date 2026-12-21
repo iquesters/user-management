@@ -8,13 +8,13 @@ use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 
 /**
- * The emails about deleting an account (Support\AccountDeletion) and combining two
+ * The emails about deleting an account (Support\AccountDeletion) and merging two
  * (Support\AccountMerge), worded like Wiimo's:
  *   - scheduled:       "Your account is scheduled for deletion" (when it is asked for)
  *   - still scheduled: someone signed in while it waits; signing in does not keep it
  *   - cancelled:       "Welcome back" (Keep my account)
  *   - deleted:         the last email, when the wait is over
- *   - merged:          two accounts were combined into this one
+ *   - merged:          two accounts were merged into this one
  * With iquesters/notifications installed they are app messages (wording editable by
  * super-admins in Notifications → Templates, always sent); without it, the same wording
  * in a built-in email. Sent after the page has answered, never holding it up.
@@ -29,8 +29,11 @@ class AccountEmails
 
     public const DELETED = 'account.deleted';
 
-    /** Two accounts were combined into this one (Support\AccountMerge). */
+    /** Two accounts were merged into this one (Support\AccountMerge). */
     public const MERGED = 'account.merged';
+
+    /** To the other account's email: it was merged into another account (Support\AccountMerge). */
+    public const MERGED_AWAY = 'account.merged_away';
 
     /** The email or mobile they sign in with was changed (Support\AccountMerge). */
     public const SIGN_IN_CHANGED = 'account.sign_in_changed';
@@ -86,12 +89,20 @@ class AccountEmails
                 'sample' => $sample,
             ],
             self::MERGED => [
-                'label' => 'Accounts combined',
-                'description' => 'Sent when someone combines another account of theirs into this one.',
-                'subject' => 'Your {{app}} accounts were combined',
-                'body' => "Hi {{name}},\n\nTwo **{{app}}** accounts were combined into one ({{account}}): your registrations, payments and memberships are now together in a single account.\n\nIf this was not you, reply to this email right away.\n\n[Open {{app}}]({{app_url}})\n\nThe {{app}} team",
+                'label' => 'Accounts merged',
+                'description' => 'Sent when someone merges another account of theirs into this one.',
+                'subject' => 'Your {{app}} accounts were merged',
+                'body' => "Hi {{name}},\n\nTwo **{{app}}** accounts were merged into one ({{account}}): your registrations, payments and memberships are now together in a single account.\n\nIf this was not you, reply to this email right away.\n\n[Open {{app}}]({{app_url}})\n\nThe {{app}} team",
                 'variables' => $vars,
                 'sample' => $sample,
+            ],
+            self::MERGED_AWAY => [
+                'label' => 'Account merged into another',
+                'description' => 'Sent to the email of the account that went away when two accounts were merged: it no longer signs in.',
+                'subject' => 'Your {{app}} account was merged into another account',
+                'body' => "Hi {{name}},\n\nYour **{{app}}** account ({{account}}) was merged into another account ({{into}}): its registrations, payments and memberships are there now, and this email no longer signs in to {{app}}.\n\nIf this was not you, reply to this email right away so we can secure your account.\n\nThe {{app}} team",
+                'variables' => $vars + ['into' => 'The account it went into (masked)'],
+                'sample' => $sample + ['into' => 'as***@example.org'],
             ],
             self::SIGN_IN_CHANGED => [
                 'label' => 'Sign-in details changed',

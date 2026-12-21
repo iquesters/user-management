@@ -1,4 +1,4 @@
-{{-- Settings → Sign-in details, step 3: the email or mobile belongs to another account: combine them? (AccountContactController) --}}
+{{-- Settings → Sign-in details, step 3: the email or mobile belongs to another account: merge them? (AccountContactController) --}}
 @php
     use Iquesters\Foundation\Enums\Module;
     use Iquesters\Foundation\Support\ConfProvider;
@@ -12,12 +12,12 @@
 
 @extends($layout)
 
-@section('page-title', \Iquesters\Foundation\Helpers\MetaHelper::make(['Combine your accounts?']))
+@section('page-title', \Iquesters\Foundation\Helpers\MetaHelper::make(['Merge your accounts?']))
 
 @section('content')
 <div class="row justify-content-center">
     <div class="col-12 col-md-8 col-lg-6">
-        <h1 class="h6 fw-semibold mb-1">{{ $refusals ? 'This belongs to another account' : 'Combine your accounts?' }}</h1>
+        <h1 class="h6 fw-semibold mb-1">{{ $refusals ? 'This belongs to another account' : 'Merge your accounts?' }}</h1>
         <p class="text-muted small mb-3">{{ $offer['message'] }}</p>
 
         <div class="border rounded-3 p-3 mb-3 small">

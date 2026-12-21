@@ -16,10 +16,19 @@
             </td></tr>
             <tr><td style="padding:24px;font-size:15px;line-height:1.6;">
                 <p style="margin:0 0 14px;">Hi there,</p>
+                @if (! empty($verify))
+                <p style="margin:0 0 14px;">Here's your code to confirm this email address for your <strong>{{ $app }}</strong> account:</p>
+                @else
                 <p style="margin:0 0 14px;">Here's your code to sign in to <strong>{{ $app }}</strong>:</p>
+                @endif
                 <p style="margin:6px 0 18px;"><span style="display:inline-block;padding:12px 22px;border-radius:10px;background:#f1f3f7;font-size:30px;font-weight:700;letter-spacing:8px;font-family:Consolas,Menlo,monospace;color:#111827;">{{ $code }}</span></p>
+                @if (! empty($verify))
+                <p style="margin:0 0 14px;">Enter it where you asked for it (the form you're filling in, or Sign-in details). It works for the next <strong>{{ $minutes }} minutes</strong> and only once.</p>
+                <p style="margin:0 0 14px;"><strong>Didn't ask for this?</strong> Simply ignore this email: nothing changes without this code.</p>
+                @else
                 <p style="margin:0 0 14px;">Just enter it on the sign-in page. It works for the next <strong>{{ $minutes }} minutes</strong> and only once.</p>
                 <p style="margin:0 0 14px;"><strong>Didn't try to sign in?</strong> No need to worry: simply ignore this email. Nobody can get into your account without this code.</p>
+                @endif
                 <p style="margin:0;">See you soon,<br>The {{ $app }} team</p>
             </td></tr>
             <tr><td style="padding:16px 24px;border-top:1px solid #eceef1;font-size:12px;color:#6b7280;">Sent by {{ $app }}.

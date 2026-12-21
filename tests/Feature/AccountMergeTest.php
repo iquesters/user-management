@@ -15,8 +15,8 @@ use Iquesters\UserManagement\Tests\TestCase;
 use Spatie\Permission\Models\Role;
 
 /**
- * Adding or changing the email or mobile, and combining two accounts, like Wiimo: a code
- * first; another account's only said after it; combining moves everything into this account.
+ * Adding or changing the email or mobile, and merging two accounts, like Wiimo: a code
+ * first; another account's only said after it; merging moves everything into this account.
  */
 class AccountMergeTest extends TestCase
 {
@@ -71,6 +71,9 @@ class AccountMergeTest extends TestCase
             ->assertJsonPath('response_schema.data.identifier_type', 'email')
             ->assertJsonPath('response_schema.data.delivery_channel', 'email');
         $this->assertNull($user->fresh()->email, 'nothing changes before the code');
+        // Worded as confirming the email, not as signing in.
+        $subjects = $this->sentSubjects();
+        $this->assertStringContainsString('code to confirm your email', (string) end($subjects));
 
         $this->withToken($token)->postJson(self::API.'/me/contact/verify', ['identifier' => 'asha@example.test', 'code' => '000000'])
             ->assertStatus(422)->assertJsonValidationErrors('code', 'response_schema.errors');
@@ -134,11 +137,48 @@ class AccountMergeTest extends TestCase
         $this->assertSame((string) $keep->uid, $other->getMeta('merged_into'));
         $this->app['auth']->forgetGuards();
         $this->withToken($otherToken)->getJson(self::API.'/me')->assertUnauthorized();
-        $this->assertNotEmpty(array_filter($this->sentSubjects(), fn ($s) => str_ends_with($s, 'accounts were combined')));
+        $this->assertNotEmpty(array_filter($this->sentSubjects(), fn ($s) => str_ends_with($s, 'accounts were merged')));
+        // Everyone is told, each address once: the other account's email (now this one's) too.
+        $toOld = array_filter(iterator_to_array(app('mailer')->getSymfonyTransport()->messages()),
+            fn ($m) => $m->getOriginalMessage()->getTo()[0]->getAddress() === 'old@example.test' && str_contains($m->getOriginalMessage()->getSubject(), 'merged'));
+        $this->assertCount(1, $toOld);
 
         // The offer is used up.
         $this->withToken($token)->postJson(self::API.'/me/merge', ['merge_token' => $mergeToken, 'accept_terms' => true])
             ->assertStatus(422)->assertJsonValidationErrors('merge_token', 'response_schema.errors');
+    }
+
+    public function test_a_code_stopped_by_a_send_limit_is_said_not_pretended(): void
+    {
+        $user = $this->mobileOnly();
+        $token = $user->createToken('app:x#Phone', ['app'])->plainTextToken;
+        // 5 codes an hour from one network (whatsapp_login.max_send_per_hour): the 6th isn't sent.
+        foreach (range(1, 5) as $i) {
+            $this->withToken($token)->postJson(self::API.'/me/contact/code', ['identifier' => "free{$i}@example.test"])->assertOk();
+        }
+        $this->withToken($token)->postJson(self::API.'/me/contact/code', ['identifier' => 'free6@example.test'])
+            ->assertStatus(422)->assertJsonPath('response_schema.errors.identifier.0', AccountMerge::LIMITED);
+        $this->assertSame(0, OtpAttempt::query()->where('identifier_value', 'free6@example.test')->count());
+    }
+
+    public function test_combining_tells_both_emails_when_this_accounts_email_is_replaced(): void
+    {
+        $keep = $this->makeUser('user', ['email' => 'asha@example.test', 'email_verified_at' => now(), 'phone' => null, 'phone_verified_at' => null]);
+        $this->makeUser('user', ['email' => 'asha.work@example.test', 'phone' => null]);
+        $token = $keep->createToken('app:x#Phone', ['app'])->plainTextToken;
+
+        $this->withToken($token)->postJson(self::API.'/me/contact/code', ['identifier' => 'asha.work@example.test'])->assertOk();
+        $this->withToken($token)->postJson(self::API.'/me/contact/verify', ['identifier' => 'asha.work@example.test', 'code' => $this->knownCode('asha@example.test'), 'two_step' => true])
+            ->assertJsonPath('response_schema.data.status', 'code_sent');
+        $mergeToken = $this->withToken($token)->postJson(self::API.'/me/contact/verify', ['identifier' => 'asha.work@example.test', 'code' => $this->knownCode('asha.work@example.test')])
+            ->assertJsonPath('response_schema.data.can_merge', true)->json('response_schema.data.merge_token');
+        $this->withToken($token)->postJson(self::API.'/me/merge', ['merge_token' => $mergeToken, 'accept_terms' => true])->assertOk();
+
+        $this->assertSame('asha.work@example.test', $keep->fresh()->email);
+        $told = array_map(fn ($m) => $m->getOriginalMessage()->getTo()[0]->getAddress(), array_filter(iterator_to_array(app('mailer')->getSymfonyTransport()->messages()),
+            fn ($m) => str_ends_with($m->getOriginalMessage()->getSubject(), 'accounts were merged')));
+        sort($told);
+        $this->assertSame(['asha.work@example.test', 'asha@example.test'], array_values($told));
     }
 
     public function test_combining_is_refused_when_something_would_be_lost(): void
@@ -157,17 +197,20 @@ class AccountMergeTest extends TestCase
             ->assertJsonPath('response_schema.data.status', 'other_account')
             ->assertJsonPath('response_schema.data.can_merge', false)
             ->assertJsonPath('response_schema.data.merge_token', null)
-            ->assertJsonPath('response_schema.data.refusals.0', 'The two accounts have different mobile numbers, so they can\'t be combined here.');
+            ->assertJsonPath('response_schema.data.refusals.0', 'The two accounts have different mobile numbers, so they can\'t be merged here.');
 
         // A super admin's account.
         $admin = $this->makeUser('super-admin', ['email' => 'admin@example.test']);
-        $this->assertContains('Accounts of super admins can\'t be combined here. Please contact support.', AccountMerge::refusals($keep, $admin, 'email'));
+        $this->assertContains('Accounts of super admins can\'t be merged here. Please contact support.', AccountMerge::refusals($keep, $admin, 'email'));
 
         // Different Google accounts.
         $keep->setMeta('google_id', 'g-1');
         $google = $this->makeUser('user', ['email' => 'g2@example.test']);
         $google->setMeta('google_id', 'g-2');
-        $this->assertContains('The two accounts are linked to different Google accounts, so they can\'t be combined here.', AccountMerge::refusals($keep, $google, 'phone'));
+        $this->assertContains('The two accounts are linked to different Google accounts, so they can\'t be merged here.', AccountMerge::refusals($keep, $google, 'phone'));
+        // A Google account's email is never replaced by merging.
+        $plain = $this->makeUser('user', ['email' => 'plain@example.test', 'phone' => null]);
+        $this->assertContains('Your email comes from your Google account, so it can\'t be changed here.', AccountMerge::refusals($keep, $plain, 'email'));
 
         // A Google account's email changes in Google: refused before a code is sent.
         $this->withToken($token)->postJson(self::API.'/me/contact/code', ['identifier' => 'new@example.test'])
@@ -211,7 +254,7 @@ class AccountMergeTest extends TestCase
         $this->postJson('/settings/contact/verify', ['code' => $this->knownCode('old@example.test')])->assertOk()
             ->assertJsonPath('redirect_url', route('settings.contact.merge'));
         $this->get('/settings/contact/merge')->assertOk()
-            ->assertSee('Combine your accounts?')
+            ->assertSee('Merge your accounts?')
             ->assertSee('id="account-merge"', false)
             ->assertSee('No, keep them separate');
 

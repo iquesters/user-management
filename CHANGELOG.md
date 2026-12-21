@@ -5,6 +5,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+### Changed (21 Dec)
+- **"Merge" instead of "Combine"** in every message, button and email about two accounts of one person (offer, refusals, Sign-in details, the two emails: *Your … accounts were merged*, *… merged into another account*). Emails already saved in Notifications keep their wording until edited there.
+
+### Fixed (21 Dec)
+- **A code stopped by a send limit is said, not pretended** (adding an email/mobile or merging, signed in): when too many codes were asked for from one network in an hour, the screen said "Enter the code we sent" and none came; now `AccountMerge::sendCode()` refuses with `AccountMerge::LIMITED` (*We couldn't send a code just now…*). `OtpService::dispatchOtp()` marks a send a limit stopped (`limited`); signing in still answers the same either way, so it can't tell who has an account.
+- **A code to confirm an email in a form or Sign-in details no longer says "sign in"**: it has its own email, *Email confirmation code* (`SignInCodeEmail::VERIFY_TYPE`, `auth.verify_code`, editable in Notifications); `OtpService::forVerifying()` marks the code's purpose.
+- **Combining accounts tells everyone** (`AccountMerge::merge()` → `tellCombined()`): the account kept, its old email when it was replaced, and the other account's old email (*Your account was combined into another account*, `AccountEmails::MERGED_AWAY`, when that address isn't kept), each address once.
+- **A Google account's email is never replaced by combining** (already refused; now locked in by tests).
+- **"This mobile number is linked to another account"** now says what to do: add it in Sign-in details, where a code lets you combine the two accounts.
+
 ### Fixed (review of #32, 19 Dec)
 - **Someone else can't use up your sign-in codes**: only codes really sent count, and `codes_per_address_hourly` is now per network, with 3 times as many from anywhere.
 - **The network and WhatsApp limits also apply to the website's pages when reCAPTCHA is off**: a script could pose as the website to skip them.

@@ -276,7 +276,7 @@ class AppSignInApiTest extends TestCase
         // Someone else's number is refused.
         \Iquesters\Foundation\Support\UserModel::query()->create(['name' => 'Other', 'email' => 'other@example.test', 'phone' => '+919800000002', 'password' => 'x']);
         $this->withToken($token)->patchJson(self::API.'/me', ['name' => 'Asha Roy', 'phone_code' => '+91', 'phone' => '9800000002'])
-            ->assertStatus(422)->assertJsonPath('response_schema.errors.phone.0', 'This mobile number is linked to another account.');
+            ->assertStatus(422)->assertJsonPath('response_schema.errors.phone.0', 'This mobile number is linked to another account. If it\'s yours too, add it in Sign-in details: we send it a code, then you can merge the two accounts.');
     }
 
     public function test_signed_in_calls_need_a_token(): void

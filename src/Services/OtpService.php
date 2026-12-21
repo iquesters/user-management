@@ -481,7 +481,9 @@ class OtpService
 
     /**
      * @param  array{success:bool,message:string,cooldown_seconds:int}  $genericResponse
-     * @return array{success:bool,message:string,cooldown_seconds:int}
+     * @return array{success:bool,message:string,cooldown_seconds:int,limited?:bool}
+     *   limited: a send limit stopped it (nothing was sent). Sign-in still answers as if sent, so
+     *   it can't tell who has an account; a signed-in person's own check says so (AccountMerge).
      */
     protected function dispatchOtp(
         string $identifierType,
@@ -509,7 +511,7 @@ class OtpService
                 'user_id' => $user?->id,
             ]);
 
-            return $genericResponse;
+            return $genericResponse + ['limited' => true];
         }
 
         if ($requestIp && $this->isPerIpRateLimited($deliveryChannel, $requestIp, (int) $config->max_send_per_hour)) {
@@ -523,7 +525,7 @@ class OtpService
                 'request_ip' => $requestIp,
             ]);
 
-            return $genericResponse;
+            return $genericResponse + ['limited' => true];
         }
 
         if ($this->isGlobalRateLimited($deliveryChannel, (int) $config->max_global_sends_per_hour)) {
@@ -536,7 +538,7 @@ class OtpService
                 'user_id' => $user?->id,
             ]);
 
-            return $genericResponse;
+            return $genericResponse + ['limited' => true];
         }
 
         $latestActiveAttempt = OtpAttempt::query()
@@ -610,6 +612,7 @@ class OtpService
                 'delivery_channel' => $deliveryChannel,
                 'identifier_type' => $identifierType,
                 'template_name' => $this->otpConfig()->verify_template_name ?? 'login_verification',
+                'purpose' => $this->purpose,
             ]);
 
             $otpAttempt->setMetaValue('provider_message_id', (string) ($deliveryResult['provider_message_id'] ?? ''));
@@ -671,6 +674,18 @@ class OtpService
     protected function otpConfig()
     {
         return ConfProvider::from(Module::USER_MGMT)->whatsapp_login;
+    }
+
+    /** What the codes this service sends are for: 'sign_in', or 'verify' (an email added to an account). */
+    private string $purpose = 'sign_in';
+
+    /** The same service, its codes worded as confirming an email added to an account. */
+    public function forVerifying(): static
+    {
+        $copy = clone $this;
+        $copy->purpose = 'verify';
+
+        return $copy;
     }
 
     /** Whether codes can be sent this way just now (email always; WhatsApp when switched on). */

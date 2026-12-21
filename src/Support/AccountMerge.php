@@ -16,13 +16,13 @@ use Iquesters\UserManagement\Services\OtpService;
 use Iquesters\UserManagement\Services\SignIn\SignInService;
 
 /**
- * Adding or changing an account's email or mobile, and combining two accounts, like Wiimo
+ * Adding or changing an account's email or mobile, and merging two accounts, like Wiimo
  * (website Settings → Sign-in details, and the apps):
  *
  *   sendCode()  a code to the new email (or the mobile on WhatsApp). Nothing is saved yet.
  *   verify()    the code proves it is theirs. Free: it becomes this account's (added, or in
  *               place of the old one). Another account's: only now is that said (so this
- *               can't be used to look people up), and combining is offered (offer()) unless
+ *               can't be used to look people up), and merging is offered (offer()) unless
  *               it would be refused (refusals()).
  *   merge()     the person ticked the box: the other account's registrations, orders,
  *               payments, memberships, roles… move here (each module's mover, foundation
@@ -40,11 +40,14 @@ class AccountMerge
 
     public const STATUS_MERGED = 'merged';
 
-    /** How long a combine offer stays open after the code (minutes). */
+    /** How long a merge offer stays open after the code (minutes). */
     private const OFFER_MINUTES = 15;
 
     /** How long a check that it's them (a code to a sign-in detail the account has) lasts. */
     public const RECHECK_MINUTES = 10;
+
+    /** A send limit stopped the code (sendCode()). */
+    public const LIMITED = 'We couldn\'t send a code just now: too many codes were asked for in the last hour. Please try again later.';
 
     /**
      * What is typed: an email or a mobile number, normalised, and whose it is.
@@ -151,14 +154,21 @@ class AccountMerge
      */
     public static function sendCode(array $resolved, ?string $ip, ?string $userAgent): array
     {
-        return app(OtpService::class)->sendRegistrationOtp(
+        // Worded as confirming an email for their account, not as signing in.
+        $sent = app(OtpService::class)->forVerifying()->sendRegistrationOtp(
             $resolved['identifier_type'], $resolved['normalized_identifier'], $resolved['delivery_channel'], $ip, $userAgent
         );
+        // A send limit stopped it: they are signed in, so say so (not "we sent a code" with none coming).
+        if (! empty($sent['limited'])) {
+            return ['success' => false, 'message' => self::LIMITED, 'cooldown_seconds' => (int) ($sent['cooldown_seconds'] ?? 0)];
+        }
+
+        return $sent;
     }
 
     /**
-     * Check the code. Then: saved (it was free), or another account's: a combine offer
-     * (or why combining isn't possible).
+     * Check the code. Then: saved (it was free), or another account's: a merge offer
+     * (or why merging isn't possible).
      *
      * @return array{status: 'refused'|'saved'|'other_account', message: string, other?: array, merge_token?: ?string, refusals?: array<int, string>}
      */
@@ -220,7 +230,7 @@ class AccountMerge
             'status' => 'other_account',
             'message' => $refusals
                 ? "This {$what} belongs to another account. ".$refusals[0]
-                : "This {$what} belongs to another account. If that account is yours, you can combine the two: its registrations, payments and memberships move into this account and the other account is removed. This cannot be undone.",
+                : "This {$what} belongs to another account. If that account is yours, you can merge the two: its registrations, payments and memberships move into this account and the other account is removed. This cannot be undone.",
             'other' => self::describe($other),
             'merge_token' => $refusals ? null : self::offer($user, $other, $type, $value),
             'refusals' => $refusals,
@@ -228,8 +238,8 @@ class AccountMerge
     }
 
     /**
-     * Why these two accounts can't be combined here (empty: they can). Checked before
-     * offering, and again when combining.
+     * Why these two accounts can't be merged here (empty: they can). Checked before
+     * offering, and again when merging.
      *
      * @return array<int, string>
      */
@@ -244,7 +254,7 @@ class AccountMerge
         }
         foreach ([$keep, $other] as $account) {
             if (method_exists($account, 'hasRole') && $account->hasRole('super-admin')) {
-                $refusals[] = 'Accounts of super admins can\'t be combined here. Please contact support.';
+                $refusals[] = 'Accounts of super admins can\'t be merged here. Please contact support.';
                 break;
             }
         }
@@ -254,16 +264,16 @@ class AccountMerge
         $keepGoogle = self::googleId($keep);
         $otherGoogle = self::googleId($other);
         if ($keepGoogle && $otherGoogle && $keepGoogle !== $otherGoogle) {
-            $refusals[] = 'The two accounts are linked to different Google accounts, so they can\'t be combined here.';
+            $refusals[] = 'The two accounts are linked to different Google accounts, so they can\'t be merged here.';
         }
         // Only one email and one mobile stay: the one proved, and the other kind must not clash.
         if ($provedType === 'email' && $keep->phone && $other->phone && $keep->phone !== $other->phone) {
-            $refusals[] = 'The two accounts have different mobile numbers, so they can\'t be combined here.';
+            $refusals[] = 'The two accounts have different mobile numbers, so they can\'t be merged here.';
         }
         if ($provedType === 'phone' && $keep->email && $other->email && strcasecmp($keep->email, $other->email) !== 0) {
-            $refusals[] = 'The two accounts have different email addresses, so they can\'t be combined here.';
+            $refusals[] = 'The two accounts have different email addresses, so they can\'t be merged here.';
         }
-        // A Google account is found by its email: combining must not lose it.
+        // A Google account is found by its email: merging must not lose it.
         if ($provedType === 'email' && $keepGoogle && ! $otherGoogle && $keep->email) {
             $refusals[] = 'Your email comes from your Google account, so it can\'t be changed here.';
         }
@@ -271,7 +281,7 @@ class AccountMerge
         return array_values(array_unique($refusals));
     }
 
-    /** A combine offer for these two, for the next step (merge_token). */
+    /** A merge offer for these two, for the next step (merge_token). */
     public static function offer(Model $keep, Model $other, string $type, string $value): string
     {
         $token = Str::random(40);
@@ -302,7 +312,7 @@ class AccountMerge
     }
 
     /**
-     * Combine: the other account's things move into $keep (see the class comment).
+     * Merge: the other account's things move into $keep (see the class comment).
      *
      * @return array<int, string> notes for the person (e.g. both accounts were in one event)
      *
@@ -318,6 +328,11 @@ class AccountMerge
         if ($refusals = self::refusals($keep, $other, $offer['type'])) {
             throw new \RuntimeException($refusals[0]);
         }
+
+        // Who to tell afterwards, taken before the other account is cleared.
+        $keepOldEmail = trim((string) $keep->email);
+        $otherOldEmail = trim((string) $other->email);
+        $otherValues = AccountEmails::valuesFor($other);
 
         $notes = DB::transaction(function () use ($keep, $other, $offer) {
             $notes = AccountLifecycle::move((int) $other->getKey(), (int) $keep->getKey());
@@ -362,8 +377,8 @@ class AccountMerge
         });
 
         Cache::forget(self::cacheKey($token));
-        AccountEmails::send(AccountEmails::MERGED, $keep->fresh());
-        Log::info('Accounts combined', ['kept' => $keep->getKey(), 'other' => $other->getKey(), 'notes' => count($notes)]);
+        self::tellCombined($keep->fresh(), $other, $keepOldEmail, $otherOldEmail, $otherValues);
+        Log::info('Accounts merged', ['kept' => $keep->getKey(), 'other' => $other->getKey(), 'notes' => count($notes)]);
 
         return $notes;
     }
@@ -406,6 +421,27 @@ class AccountMerge
         }
         // "Remember me" on other browsers stops working.
         $user->forceFill(['remember_token' => Str::random(60)])->save();
+    }
+
+    /**
+     * Everyone is told: the account kept (its email now), its old email when merging replaced
+     * it, and the other account's email, which no longer signs in. Each address once.
+     */
+    private static function tellCombined(Model $keep, Model $other, string $keepOldEmail, string $otherOldEmail, array $otherValues): void
+    {
+        AccountEmails::send(AccountEmails::MERGED, $keep);
+        $told = [mb_strtolower(trim((string) $keep->email))];
+        if ($keepOldEmail !== '' && ! in_array(mb_strtolower($keepOldEmail), $told, true)) {
+            AccountEmails::deliver(AccountEmails::MERGED, $keepOldEmail, AccountEmails::valuesFor($keep), (int) $keep->getKey());
+            $told[] = mb_strtolower($keepOldEmail);
+        }
+        if ($otherOldEmail !== '' && ! in_array(mb_strtolower($otherOldEmail), $told, true)) {
+            $resolver = app(IdentifierResolverService::class);
+            $into = trim((string) $keep->email) !== ''
+                ? $resolver->maskIdentifier('email', (string) $keep->email)
+                : $resolver->maskIdentifier('phone', (string) $keep->phone);
+            AccountEmails::deliver(AccountEmails::MERGED_AWAY, $otherOldEmail, $otherValues + ['into' => $into], (int) $other->getKey());
+        }
     }
 
     /** The notice: to the old email when the email changed, else to the account's email. */

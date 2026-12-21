@@ -20,7 +20,7 @@
             'data' => $profileData,
         ],
         // Like Wiimo: a new email or mobile is proved with a code first; another account's
-        // can be combined into this one (AccountContactController, Support\AccountMerge).
+        // can be merged into this one (AccountContactController, Support\AccountMerge).
         'contact' => [
             'icon' => 'fas fa-fw fa-at',
             'label' => 'Sign-in details',

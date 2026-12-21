@@ -416,7 +416,7 @@ class AppAuthController extends Controller
 
     /**
      * Step 2: the code. status "saved" (it was free: now this account's), or "other_account":
-     * another account has it; merge_token to combine them (null, with refusals, when they can't be).
+     * another account has it; merge_token to merge them (null, with refusals, when they can't be).
      */
     public function contactVerify(Request $request): JsonResponse
     {
@@ -463,12 +463,12 @@ class AppAuthController extends Controller
         ], $result['message']);
     }
 
-    /** Step 3: combine the other account into this one (the box ticked: accept_terms). */
+    /** Step 3: merge the other account into this one (the box ticked: accept_terms). */
     public function merge(Request $request): JsonResponse
     {
         $request->validate(['merge_token' => ['required', 'string', 'max:100']]);
         if (! $request->boolean('accept_terms')) {
-            return $this->refused('Please tick the box to combine the accounts.', 'accept_terms');
+            return $this->refused('Please tick the box to merge the accounts.', 'accept_terms');
         }
         $user = $request->user();
         try {
@@ -479,7 +479,7 @@ class AppAuthController extends Controller
 
         return ApiResponse::success(
             ['notes' => $notes, 'user' => $this->userData($user->fresh())],
-            'Your accounts were combined. Your registrations, payments and memberships are now in one place.'
+            'Your accounts were merged. Your registrations, payments and memberships are now in one place.'
         );
     }
 
