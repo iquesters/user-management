@@ -9,6 +9,7 @@ use Iquesters\Foundation\Support\AccountLifecycle;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\UserManagement\Contracts\WhatsAppOtpSender;
 use Iquesters\UserManagement\Database\Seeders\UserManagementSeeder;
+use Iquesters\UserManagement\Helpers\LoginHelper;
 use Iquesters\UserManagement\Models\OtpAttempt;
 use Iquesters\UserManagement\Models\UserMeta;
 use Iquesters\UserManagement\Support\AccountMerge;
@@ -358,6 +359,18 @@ class AccountMergeTest extends TestCase
         $this->postJson('/settings/contact/verify', ['code' => $this->knownCode('new@example.test'), 'inline' => true])->assertOk()
             ->assertJsonPath('status', 'saved');
         $this->assertSame('new@example.test', $user->fresh()->email);
+    }
+
+    public function test_a_change_on_the_website_keeps_its_own_token(): void
+    {
+        $user = $this->makeUser('user', ['name' => 'Asha Roy', 'email' => 'asha@example.test']);
+        LoginHelper::process_login($user);
+        $user->createToken('app:y#Tablet', ['app']);
+
+        AccountMerge::signOutOthers($user, null, 'this-session');
+
+        $this->assertSame(['web-app'], $user->tokens()->pluck('name')->all());
+        $this->assertNotNull(LoginHelper::get_sanctum_token($user));
     }
 
     public function test_an_older_app_gets_the_second_step_under_the_code_box(): void

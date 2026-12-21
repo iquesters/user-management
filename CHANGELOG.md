@@ -13,6 +13,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 - **Someone else can't use up your sign-in codes** (`OtpService`): `max_send_per_hour` was still counted per address from anywhere, so 5 requests from another network stopped a person's codes for an hour while the screen said one was sent. It is per address and network now, with 3 times as many from anywhere (`ADDRESS_ANYWHERE_TIMES`). Only a code that really went out (`sent`) counts, not a repeat within the cooldown.
 - **A form's own *Verify* names the address the code went to** (`settings.contact.code` and `.verify.store` with `inline`): when the first code goes to a sign-in detail the account has, the answer gives that one (`masked_identifier`, `delivery_channel`) and `confirm_current`; after it, `status: code_sent` with where the second one went.
 - **Google One Tap marks the email verified**, as the other Google sign-ins do.
+- **The website keeps its own API token when a sign-in detail is changed there** (`AccountMerge::signOutOthers()`): the stored token is encrypted, so it wasn't recognised and was deleted with the other devices'.
 
 ### Changed (21 Dec)
 - **"Merge" instead of "Combine"** in every message, button and email about two accounts of one person (offer, refusals, Sign-in details, the two emails: *Your … accounts were merged*, *… merged into another account*). Emails already saved in Notifications keep their wording until edited there.

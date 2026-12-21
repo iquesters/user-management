@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Iquesters\Foundation\Support\AccountLifecycle;
+use Iquesters\Foundation\Support\ConfSecret;
 use Iquesters\Foundation\Support\UserModel;
 use Iquesters\UserManagement\Models\UserMeta;
 use Iquesters\UserManagement\Services\IdentifierResolverService;
@@ -395,15 +396,19 @@ class AccountMerge
         ];
     }
 
-    /** Add or change the account's email or mobile, proved by a code (so verified). */
     /** Their other sessions and app tokens end; the one making the change stays signed in. */
     public static function signOutOthers(Model $user, ?int $keepTokenId, ?string $keepSessionId): void
     {
         $keepTokens = array_filter([$keepTokenId]);
         $meta = UserMeta::query()->where('ref_parent', $user->getKey())->where('meta_key', 'sanctum_plain_token');
         if ($keepSessionId !== null) {
-            // The website's own token for its API calls (LoginHelper) belongs to the session kept.
-            $plain = (string) (clone $meta)->value('meta_value');
+            // The website's own token for its API calls (LoginHelper, stored encrypted) belongs
+            // to the session kept.
+            try {
+                $plain = (string) ConfSecret::decrypt((clone $meta)->value('meta_value'));
+            } catch (\Throwable) {
+                $plain = ''; // Can't be read (e.g. APP_KEY rotated): as if there were none.
+            }
             if (str_contains($plain, '|')) {
                 $keepTokens[] = (int) strstr($plain, '|', true);
             }
@@ -491,6 +496,7 @@ class AccountMerge
         return $resolved['masked_identifier'].($resolved['delivery_channel'] === 'whatsapp' ? ' on WhatsApp' : '');
     }
 
+    /** Add or change the account's email or mobile, proved by a code (so verified). */
     private static function setIdentifier(Model $user, string $type, string $value): void
     {
         if ($type === 'email') {
