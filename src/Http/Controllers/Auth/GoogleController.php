@@ -142,6 +142,8 @@ class GoogleController extends Controller
             'email' => $payload['email'],
             'id' => $payload['sub'],
             'avatar' => $payload['picture'] ?? null,
+            // verify() refuses a token whose email Google hasn't confirmed.
+            'email_verified' => true,
         ];
 
         $user = $this->sync_google_user($googleUser);

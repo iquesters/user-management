@@ -76,6 +76,16 @@ class SafeRedirectTest extends TestCase
             ->assertRedirect('/organisations');
     }
 
+    public function test_one_tap_login_verifies_the_email(): void
+    {
+        $this->enableGoogle();
+        $this->fakeVerifiedToken();
+        $user = $this->makeUser(null, ['email' => 'onetap@example.test', 'email_verified_at' => null]);
+
+        $this->post('/auth/google/onetap', ['credential' => 'token'])->assertRedirect();
+        $this->assertNotNull($user->fresh()->email_verified_at);
+    }
+
     private function enableGoogle(): void
     {
         SetupState::markConfigured();
