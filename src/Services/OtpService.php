@@ -13,10 +13,17 @@ use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Contracts\OtpSender;
 use Iquesters\UserManagement\Contracts\WhatsAppOtpSender;
 use Iquesters\UserManagement\Models\OtpAttempt;
+use Iquesters\UserManagement\Support\EmailProof;
 
 class OtpService
 {
     use Loggable;
+
+    /**
+     * The codes one address may get from anywhere: this many times its limit per network, so
+     * someone else asking for a person's codes can't use up all of them.
+     */
+    public const ADDRESS_ANYWHERE_TIMES = 3;
 
     public function __construct(
         protected IdentifierResolverService $identifierResolverService,
@@ -238,8 +245,8 @@ class OtpService
             ])->save();
         }
 
-        if ($identifierType === 'email' && empty($user->email_verified_at)) {
-            $user->markEmailAsVerified();
+        if ($identifierType === 'email') {
+            EmailProof::proved($user);
         }
 
         static::logInfo('OTP verification succeeded for login.', [
@@ -481,7 +488,10 @@ class OtpService
 
     /**
      * @param  array{success:bool,message:string,cooldown_seconds:int}  $genericResponse
-     * @return array{success:bool,message:string,cooldown_seconds:int}
+     * @return array{success:bool,message:string,cooldown_seconds:int,limited?:bool,sent?:bool}
+     *   sent: a code really went out now (not within the cooldown of the last one, not limited).
+     *   limited: a send limit stopped it (nothing was sent). Sign-in still answers as if sent, so
+     *   it can't tell who has an account; a signed-in person's own check says so (AccountMerge).
      */
     protected function dispatchOtp(
         string $identifierType,
@@ -499,7 +509,7 @@ class OtpService
         $maskedIdentifier = $this->identifierResolverService->maskIdentifier($identifierType, $identifierValue);
         $cooldownSeconds = (int) ($config->resend_cooldown_seconds ?? 60);
 
-        if ($this->isPerIdentifierRateLimited($deliveryChannel, $identifierType, $identifierValue, (int) $config->max_send_per_hour)) {
+        if ($this->isPerIdentifierRateLimited($deliveryChannel, $identifierType, $identifierValue, (int) $config->max_send_per_hour, $requestIp)) {
             static::logWarning('OTP send blocked by per-identifier rate limit.', [
                 'auth_method' => $deliveryChannel.'_otp',
                 'operation' => $authOperation,
@@ -509,7 +519,7 @@ class OtpService
                 'user_id' => $user?->id,
             ]);
 
-            return $genericResponse;
+            return $genericResponse + ['limited' => true];
         }
 
         if ($requestIp && $this->isPerIpRateLimited($deliveryChannel, $requestIp, (int) $config->max_send_per_hour)) {
@@ -523,7 +533,7 @@ class OtpService
                 'request_ip' => $requestIp,
             ]);
 
-            return $genericResponse;
+            return $genericResponse + ['limited' => true];
         }
 
         if ($this->isGlobalRateLimited($deliveryChannel, (int) $config->max_global_sends_per_hour)) {
@@ -536,7 +546,7 @@ class OtpService
                 'user_id' => $user?->id,
             ]);
 
-            return $genericResponse;
+            return $genericResponse + ['limited' => true];
         }
 
         $latestActiveAttempt = OtpAttempt::query()
@@ -610,6 +620,7 @@ class OtpService
                 'delivery_channel' => $deliveryChannel,
                 'identifier_type' => $identifierType,
                 'template_name' => $this->otpConfig()->verify_template_name ?? 'login_verification',
+                'purpose' => $this->purpose,
             ]);
 
             $otpAttempt->setMetaValue('provider_message_id', (string) ($deliveryResult['provider_message_id'] ?? ''));
@@ -656,6 +667,7 @@ class OtpService
             'success' => true,
             'message' => $successMessage,
             'cooldown_seconds' => $cooldownSeconds,
+            'sent' => true,
         ];
     }
 
@@ -671,6 +683,24 @@ class OtpService
     protected function otpConfig()
     {
         return ConfProvider::from(Module::USER_MGMT)->whatsapp_login;
+    }
+
+    /** What the codes this service sends are for: 'sign_in', or 'verify' (an email added to an account). */
+    private string $purpose = 'sign_in';
+
+    /** The same service, its codes worded as confirming an email added to an account. */
+    public function forVerifying(): static
+    {
+        $copy = clone $this;
+        $copy->purpose = 'verify';
+
+        return $copy;
+    }
+
+    /** Whether codes can be sent this way just now (email always; WhatsApp when switched on). */
+    public function canSendBy(string $deliveryChannel): bool
+    {
+        return $this->isChannelEnabled($deliveryChannel);
     }
 
     protected function isChannelEnabled(string $deliveryChannel): bool
@@ -691,9 +721,13 @@ class OtpService
         return (string) random_int($min, $max);
     }
 
-    protected function isPerIdentifierRateLimited(string $deliveryChannel, string $identifierType, string $identifierValue, int $maxAttempts): bool
+    /** So many codes for one address from one network; from anywhere, ADDRESS_ANYWHERE_TIMES as many. */
+    protected function isPerIdentifierRateLimited(string $deliveryChannel, string $identifierType, string $identifierValue, int $maxAttempts, ?string $requestIp = null): bool
     {
-        return RateLimiter::tooManyAttempts($this->perIdentifierLimiterKey($deliveryChannel, $identifierType, $identifierValue), $maxAttempts);
+        $anywhere = $this->perIdentifierLimiterKey($deliveryChannel, $identifierType, $identifierValue);
+
+        return RateLimiter::tooManyAttempts($anywhere, $maxAttempts * self::ADDRESS_ANYWHERE_TIMES)
+            || RateLimiter::tooManyAttempts($anywhere.':from:'.$requestIp, $maxAttempts);
     }
 
     protected function isPerIpRateLimited(string $deliveryChannel, string $requestIp, int $maxAttempts): bool
@@ -709,7 +743,9 @@ class OtpService
     protected function hitSendRateLimiters(string $deliveryChannel, string $identifierType, string $identifierValue, ?string $requestIp): void
     {
         $decaySeconds = 3600;
-        RateLimiter::hit($this->perIdentifierLimiterKey($deliveryChannel, $identifierType, $identifierValue), $decaySeconds);
+        $address = $this->perIdentifierLimiterKey($deliveryChannel, $identifierType, $identifierValue);
+        RateLimiter::hit($address, $decaySeconds);
+        RateLimiter::hit($address.':from:'.$requestIp, $decaySeconds);
         RateLimiter::hit($this->globalLimiterKey($deliveryChannel), $decaySeconds);
 
         if ($requestIp) {

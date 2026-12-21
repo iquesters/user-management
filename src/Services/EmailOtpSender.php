@@ -25,7 +25,8 @@ class EmailOtpSender implements OtpSender
 
         try {
             // The app's "Sign-in code" email (notifications template when installed, else built in).
-            SignInCodeEmail::send($identifier, $otp, isset($context['user_id']) ? (int) $context['user_id'] : null);
+            // A code confirming an email added to an account says so (OtpService::forVerifying()).
+            SignInCodeEmail::send($identifier, $otp, isset($context['user_id']) ? (int) $context['user_id'] : null, ($context['purpose'] ?? null) === 'verify');
         } catch (\Throwable $throwable) {
             Log::error('Email OTP delivery failed.', [
                 'auth_method' => 'email_otp',

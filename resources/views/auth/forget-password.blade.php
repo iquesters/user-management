@@ -1,7 +1,7 @@
 @extends(app('auth.layout'))
 
 @php
-    // auth_form_type conf: classic (default) | schema | both
+    // auth_form_type conf: schema (default) | classic | both (classic and both are deprecated)
     $showClassic = \Iquesters\UserManagement\Support\AuthFormSchema::showsClassic();
     $showSchema = \Iquesters\UserManagement\Support\AuthFormSchema::showsSchema();
     $formCol = $showClassic && $showSchema ? 'col-6' : 'col-12';
@@ -19,6 +19,7 @@
     $recaptchaEnabled = ConfProvider::from(Module::USER_MGMT)->recaptcha->enabled ?? false;
 @endphp
 <div class="w-100 row">
+    {{-- @deprecated since 2.7: the hand-written form (auth_form_type classic/both). Removed in 3.0; the form schema replaces it. --}}
     @if ($showClassic)
     <div class="{{ $formCol }}">
         <div class="mb-4 text-muted">

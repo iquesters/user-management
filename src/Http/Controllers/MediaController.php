@@ -8,12 +8,12 @@ use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
-use Illuminate\Support\Str;
 use Iquesters\Foundation\Constants\EntityStatus;
 use Iquesters\Foundation\Support\UserModel;
 use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Http\Controllers\Utils\MediaUtil;
 use Iquesters\UserManagement\Models\UserMeta;
+use Iquesters\Foundation\Support\Uid;
 
 class MediaController extends Controller
 {
@@ -61,7 +61,7 @@ class MediaController extends Controller
         $media_ctx = ContextController::get_context_model();
 
         return [
-            'uid' => Str::ulid()->toString(),
+            'uid' => Uid::make(),
             'model' => $media_ctx->model,
             'model_id' => $media_ctx->model_id,
             'media_url' => $media_url,

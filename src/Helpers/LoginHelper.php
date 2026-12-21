@@ -33,6 +33,10 @@ class LoginHelper extends BaseAuthHelper
             // Update login timestamps and device info
             self::update_login_info($user);
 
+            // Waiting to be deleted: signing in on the website doesn't keep it (every page shows
+            // "Keep my account", EnsureAccountKept); they are emailed that someone signed in.
+            \Iquesters\UserManagement\Support\AccountDeletion::onSignIn($user, gate: true);
+
             static::logDebug('User logged in successfully: '.$user->email);
 
             return true;
@@ -40,6 +44,19 @@ class LoginHelper extends BaseAuthHelper
             static::logError('Login process failed: '.$e->getMessage());
 
             return false;
+        }
+    }
+
+    /**
+     * A sign-in from the app (sign-in API): the login times and device noted as for the
+     * website, without a browser session (the app holds its own token).
+     */
+    public static function record_app_login(User $user): void
+    {
+        try {
+            self::update_login_info($user);
+        } catch (\Throwable $e) {
+            static::logError('Recording the app login failed: '.$e->getMessage());
         }
     }
 

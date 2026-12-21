@@ -58,7 +58,7 @@ class AuthenticatedSessionController extends Controller
     /**
      * Destroy an authenticated session.
      */
-    public function destroy(Request $request): RedirectResponse
+    public function destroy(Request $request): RedirectResponse|JsonResponse
     {
         // Revoke Sanctum tokens
         if (Auth::check()) {
@@ -68,6 +68,11 @@ class AuthenticatedSessionController extends Controller
         Auth::guard('web')->logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
+
+        // The sign-out form schema submits with fetch() and follows redirect_url.
+        if ($request->expectsJson()) {
+            return response()->json(['success' => true, 'message' => 'Signed out.', 'redirect_url' => url('/')]);
+        }
 
         return redirect('/');
     }

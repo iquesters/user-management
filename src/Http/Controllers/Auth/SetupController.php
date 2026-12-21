@@ -3,9 +3,11 @@
 namespace Iquesters\UserManagement\Http\Controllers\Auth;
 
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\ConfProvider;
@@ -23,7 +25,7 @@ class SetupController extends Controller
             $superadminExists = $this->setupCompleted();
 
             if ($superadminExists) {
-                static::logInfo('Setup already completed (super-admin exists); redirecting to register');
+                static::logInfo('Setup already completed (saved, or a super-admin exists); redirecting to register');
 
                 return redirect()->route('register');
             }
@@ -40,10 +42,11 @@ class SetupController extends Controller
 
     public function store(Request $request)
     {
-        // Setup is a one-time step: once a super-admin exists, nobody (including
-        // guests) may change the app name/logo through this endpoint.
+        // Setup is a one-time step: once it is saved (or a super-admin exists), nobody
+        // (including guests) may change the app name/logo through this endpoint; the
+        // super-admin changes them in Module Settings.
         if ($this->setupCompleted()) {
-            static::logWarning('Setup submission rejected: setup already completed (super-admin exists)', ['ip' => $request->ip()]);
+            static::logWarning('Setup submission rejected: setup already completed (saved, or a super-admin exists)', ['ip' => $request->ip()]);
 
             return $request->wantsJson()
                 ? response()->json(['success' => false, 'message' => 'Setup has already been completed.'], 403)
@@ -67,8 +70,7 @@ class SetupController extends Controller
             $logoFile = $request->file('logo');
             $extension = $logoFile->guessExtension() ?: 'png';
             $filename = 'logo_'.Str::slug($validated['app_name']).'.'.$extension;
-            $logoFile->move(public_path('img'), $filename);
-            $logoUrl = 'img/'.$filename; // store relative path
+            $logoUrl = $this->saveImage($logoFile, $filename); // relative path
 
             static::logInfo('Setup step 3/4: logo saved', ['path' => $logoUrl]);
 
@@ -77,8 +79,7 @@ class SetupController extends Controller
                 $faviconExtension = in_array($faviconFile->guessExtension(), ['png', 'ico', 'jpg', 'jpeg', 'webp'], true)
                     ? $faviconFile->guessExtension() : 'png';
                 $faviconName = 'favicon_'.Str::slug($validated['app_name']).'.'.$faviconExtension;
-                $faviconFile->move(public_path('img'), $faviconName);
-                $faviconUrl = 'img/'.$faviconName;
+                $faviconUrl = $this->saveImage($faviconFile, $faviconName);
             }
 
             // Name, logo, favicon and description are user-interface settings (validated, stored in module_settings).
@@ -127,12 +128,42 @@ class SetupController extends Controller
         }
     }
 
+    /** Setup was saved (SetupState), or a super-admin exists (installs from before setup). */
     protected function setupCompleted(): bool
     {
+        if (SetupState::isConfigured()) {
+            return true;
+        }
+
         if (! Schema::hasTable('roles') || ! Schema::hasTable('model_has_roles')) {
             return false;
         }
 
         return Role::where('name', 'super-admin')->whereHas('users')->exists();
+    }
+
+    /**
+     * An uploaded picture, as a path relative to public/: in public/img as before, or,
+     * when the app can't write there (e.g. a Docker image whose public/ belongs to root),
+     * on the public disk (storage/app/public/branding, served through public/storage).
+     */
+    private function saveImage(UploadedFile $file, string $name): string
+    {
+        if ($this->publicImgWritable()) {
+            $file->move(public_path('img'), $name);
+
+            return 'img/'.$name;
+        }
+
+        Storage::disk('public')->putFileAs('branding', $file, $name);
+
+        return 'storage/branding/'.$name;
+    }
+
+    protected function publicImgWritable(): bool
+    {
+        $dir = public_path('img');
+
+        return is_dir($dir) ? is_writable($dir) : is_writable(public_path());
     }
 }
