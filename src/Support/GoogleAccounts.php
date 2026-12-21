@@ -87,9 +87,10 @@ final class GoogleAccounts
             $user->update(['name' => $googleUser->name]);
         }
         // An account made otherwise (e.g. email and password) whose email Google confirms:
-        // the email is theirs, so it counts as verified.
-        if (empty($user->email_verified_at) && self::emailConfirmed($googleUser)) {
-            $user->markEmailAsVerified();
+        // the email is theirs, so it counts as verified. Whoever made it may be someone else:
+        // the password they chose stops working (EmailProof).
+        if (self::emailConfirmed($googleUser)) {
+            EmailProof::proved($user);
         }
         UserMeta::updateOrCreate(
             ['ref_parent' => $user->id, 'meta_key' => 'google_id'],

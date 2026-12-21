@@ -13,6 +13,7 @@ use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Contracts\OtpSender;
 use Iquesters\UserManagement\Contracts\WhatsAppOtpSender;
 use Iquesters\UserManagement\Models\OtpAttempt;
+use Iquesters\UserManagement\Support\EmailProof;
 
 class OtpService
 {
@@ -238,8 +239,8 @@ class OtpService
             ])->save();
         }
 
-        if ($identifierType === 'email' && empty($user->email_verified_at)) {
-            $user->markEmailAsVerified();
+        if ($identifierType === 'email') {
+            EmailProof::proved($user);
         }
 
         static::logInfo('OTP verification succeeded for login.', [
