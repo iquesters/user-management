@@ -4,9 +4,11 @@ namespace Iquesters\UserManagement\Tests\Feature;
 
 use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Testing\TestResponse;
 use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Models\Activity;
@@ -18,6 +20,7 @@ use Iquesters\UserManagement\Support\DataDownload;
 use Iquesters\UserManagement\Support\SetupState;
 use Iquesters\UserManagement\Tests\Fixtures\User;
 use Iquesters\UserManagement\Tests\TestCase;
+use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
 
 /** Settings → Your data & account → Download my data: a code first, then the signed-in person's own data only. */
 class DownloadMyDataTest extends TestCase
@@ -254,7 +257,8 @@ class DownloadMyDataTest extends TestCase
 
     public function test_settings_has_both_parts_under_one_name_and_the_page_uses_its_session(): void
     {
-        $this->actingAs($this->asha());
+        // Signed in by the session itself, not actingAs(): the API has to read it.
+        $this->withSession([Auth::guard('web')->getName() => $this->asha()->getKey()]);
 
         // The older address of Delete account.
         $this->get('/settings?tab=delete')->assertOk()
@@ -263,6 +267,9 @@ class DownloadMyDataTest extends TestCase
         $this->assertDatabaseHas('form_schemas', ['slug' => 'account-data-code']);
 
         // As the page's own script asks: from this site, with the session, no token.
+        foreach (['data', 'data.code'] as $name) {
+            $this->assertContains(EnsureFrontendRequestsAreStateful::class, Route::getRoutes()->getByName("api.user-management.v1.auth.me.{$name}")->gatherMiddleware());
+        }
         $page = ['Referer' => config('app.url').'/settings'];
         $this->postJson(self::AUTH.'/me/data/code', [], $page)->assertOk();
         $this->postJson(self::AUTH.'/me/data', ['code' => $this->emailedCode()], $page)->assertOk()
