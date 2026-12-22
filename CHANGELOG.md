@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+### Added (22 Dec): old sign-in codes are deleted
+- **`user-management:prune-codes`** (daily at 03:45): the records of sign-in codes, with their email or mobile, IP address and device, go after `sign_in_code_keep_days` days (*Modules > Settings*, 180 by default, 0: never).
+
 ### Added (22 Dec): a new version cuts nothing off
 - Combining two accounts and deleting accounts are finished first.
 

@@ -62,6 +62,9 @@ class UserManagementConf extends BaseConf
     /** Sign-in tokens (the app's, the website's API token) end after this many days without use (0: never). */
     protected int $token_idle_days;
 
+    /** The records of sign-in codes (email or mobile, IP address, device) are deleted after this many days (0: never). */
+    protected int $sign_in_code_keep_days;
+
     /**
      * Sign-in codes, per hour (0: no limit). The website's pages pass reCAPTCHA (when it is
      * on); requests from anywhere else (the apps, and scripts posing as them) don't, so they
@@ -107,6 +110,7 @@ class UserManagementConf extends BaseConf
 
         $default_values->account_deletion_days = 30;
         $default_values->token_idle_days = 90;
+        $default_values->sign_in_code_keep_days = 180;
 
         $default_values->codes_per_address_hourly = 5;
         $default_values->app_sign_in_per_ip_hourly = 60;
@@ -142,6 +146,7 @@ class UserManagementConf extends BaseConf
             'default_dial_code' => 'nullable|string|regex:/^\+?\d{1,4}$/',
             'account_deletion_days' => 'integer|min:1|max:365',
             'token_idle_days' => 'integer|min:0|max:3650',
+            'sign_in_code_keep_days' => 'integer|min:0|max:3650',
             'codes_per_address_hourly' => 'integer|min:0|max:1000',
             'app_sign_in_per_ip_hourly' => 'integer|min:0|max:100000',
             'app_whatsapp_codes_hourly' => 'integer|min:0|max:1000000',
