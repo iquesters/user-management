@@ -43,12 +43,19 @@
             'form' => $hasPassword ? 'user-password-update' : 'user-password-set',
             'data' => [],
         ],
-        // Like Wiimo: a countdown that can be stopped (Support\AccountDeletion).
+        // Your data & account: Download my data, then Delete account. The key stays "delete": the
+        // app stores, emails and older links open ?tab=delete.
         'delete' => [
-            'icon' => 'fas fa-fw fa-trash',
-            'label' => 'Delete account',
-            'title' => 'Delete your account?',
-            'text' => "This starts a {$deletionDays}-day countdown, and you can cancel any time before it ends.",
+            'icon' => 'fas fa-fw fa-user-shield',
+            'label' => 'Your data & account',
+            'title' => 'Your data & account',
+            'text' => 'Download your data or delete your account.',
+            'download' => route('api.user-management.v1.auth.me.data.code'),
+            // Like Wiimo: a countdown that can be stopped (Support\AccountDeletion).
+            'part' => [
+                'title' => 'Delete account',
+                'text' => "This starts a {$deletionDays}-day countdown, and you can cancel any time before it ends.",
+            ],
             'points' => [
                 'You are signed out of every device right away.',
                 "After {$deletionDays} days, your account is deleted for good.",
@@ -58,7 +65,6 @@
             'blockers' => $deletionBlockers,
             'form' => 'user-delete-account',
             'data' => [],
-            'danger' => true,
         ],
     ];
 @endphp
@@ -75,7 +81,7 @@
     <div class="col-12 col-md-4 col-lg-3">
         <div class="nav flex-md-column nav-pills gap-1" id="settingsNav" role="tablist" aria-orientation="vertical">
             @foreach ($panes as $key => $pane)
-                <button class="nav-link text-start {{ ($pane['danger'] ?? false) ? 'text-danger' : '' }} {{ $active === $key ? 'active' : '' }}"
+                <button class="nav-link text-start {{ $active === $key ? 'active' : '' }}"
                         id="settings-{{ $key }}-tab" data-section="{{ $key }}"
                         data-bs-toggle="pill" data-bs-target="#settings-{{ $key }}" type="button" role="tab"
                         aria-controls="settings-{{ $key }}" aria-selected="{{ $active === $key ? 'true' : 'false' }}">
@@ -89,8 +95,15 @@
         <div class="tab-content settings-panes">
             @foreach ($panes as $key => $pane)
                 <div class="tab-pane fade {{ $active === $key ? 'show active' : '' }}" id="settings-{{ $key }}" role="tabpanel" aria-labelledby="settings-{{ $key }}-tab">
-                    <h6 class="fw-semibold mb-1 {{ ($pane['danger'] ?? false) ? 'text-danger' : '' }}">{{ $pane['title'] }}</h6>
+                    <h6 class="fw-semibold mb-1">{{ $pane['title'] }}</h6>
                     <p class="text-muted small mb-3">{{ $pane['text'] }}</p>
+                    @if (! empty($pane['download']))
+                        @include('usermanagement::profile.partials.download-data', ['codeUrl' => $pane['download']])
+                    @endif
+                    @if (! empty($pane['part']))
+                        <h6 class="fw-semibold mb-1 text-danger border-top pt-3" id="delete-account">{{ $pane['part']['title'] }}</h6>
+                        <p class="text-muted small mb-3">{{ $pane['part']['text'] }}</p>
+                    @endif
                     @if (! empty($pane['points']))
                         <ul class="small text-muted mb-3 ps-3">
                             @foreach ($pane['points'] as $point)

@@ -2,11 +2,23 @@
 
 ## Unreleased (the shared sign-in API)
 
+- Run `php artisan user-management:seed`: the sign-in and account forms (such as
+  `account-data-code`), the History tab and the users' definitions come from it.
+- **Update user-interface together with this version.** The admin pages have no API token any more:
+  their scripts use the session. After updating, publish the assets
+  (`php artisan vendor:publish --tag=laravel-assets --force`) and run
+  `php artisan user-management:prune-tokens` once: it ends the old full-rights tokens at once
+  instead of at the next daily run. Nobody is signed out.
+- A page left open longer than the session (`SESSION_LIFETIME`) asks to reload and sign in again;
+  before, the token kept its tables and forms working.
+- Your own code that called the API with `LoginHelper::get_sanctum_token()` or the page's
+  `sanctum-token` meta: send the session cookie and `X-CSRF-TOKEN` instead.
 - **The website signs in through `/api/user-management/v1/auth/*`.** A request counts as the
   website only when its host is in Sanctum's stateful list (`sanctum.stateful`; by default
   `APP_URL`'s host and localhost). A site opened at another address (e.g. `www.` while `APP_URL`
   has none, or a second domain) must add it: `SANCTUM_STATEFUL_DOMAINS=example.com,www.example.com`.
   Otherwise the code step says "Signing in from this address is not set up" and logs the host.
+  (With the user-interface of this release such an address counts by itself.)
 - With reCAPTCHA on, the website's first sign-in step must pass it again (as before this
   change), and a code is sent only for the email or mobile that step checked.
 

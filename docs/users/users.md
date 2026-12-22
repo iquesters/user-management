@@ -55,8 +55,14 @@ This document is for:
 - User is redirected to login
 - Protected pages are inaccessible until next login
 
-### 4.8 Delete My Own Account
-- **Settings → Delete account** (in the app: Profile → Delete account): tick the box and confirm
+### 4.8 Download My Data
+- **Settings → Your data & account → Download my data** (in the app: Profile → Your data & account)
+- A code is sent to your own confirmed email, or your mobile when you have no confirmed email. Type it to get one file with the details kept about you; passwords and codes are left out
+- No confirmed email or mobile yet: confirm one in Sign-in details first
+- The file is private: keep it safe. You can download it 3 times an hour
+
+### 4.9 Delete My Own Account
+- **Settings → Your data & account → Delete account** (in the app: Profile → Your data & account): tick the box and confirm
 - This starts a 30-day countdown (setting `account_deletion_days`): you are signed out of every device right away
 - Sign in again before the date and choose **Keep my account** to stop it; until you choose, that is the only page you see
 - After the countdown the account is deleted for good: your name, email, mobile, picture and sign-in details are removed; payments, orders and past registrations stay as "Deleted user"
@@ -64,7 +70,7 @@ This document is for:
 - Emails tell you when it is scheduled, when someone signs in while it waits, when it is cancelled and when it is done
 - `/delete-account` explains this to anyone (the app stores ask for such a page)
 
-### 4.9 Change My Email or Mobile, Combine Two Accounts
+### 4.10 Change My Email or Mobile, Combine Two Accounts
 - **Settings → Sign-in details** (in the app: Profile → Sign-in details) shows the email and mobile you sign in with
 - Type a new email or mobile: a code is sent to it; nothing changes until you type the code
 - If it belongs to another account, that is said only after the code. If both accounts are yours you can **combine** them: tick the box and choose **Combine accounts**. Registrations, payments, memberships and roles move into the account you are signed in to, and the other account is removed. It cannot be undone

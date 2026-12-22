@@ -5,7 +5,6 @@ namespace Iquesters\UserManagement\Helpers;
 use Carbon\Carbon;
 use Illuminate\Contracts\Auth\Authenticatable as User;
 use Illuminate\Support\Facades\Auth;
-use Iquesters\Foundation\Support\ConfSecret;
 use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Models\UserMeta;
 
@@ -13,22 +12,25 @@ class LoginHelper extends BaseAuthHelper
 {
     use Loggable;
 
+    /** The admin pages' own token in older versions: its name, and the user metas about it. */
+    public const WEB_TOKEN = 'web-app';
+
+    public const WEB_TOKEN_METAS = ['sanctum_plain_token', 'sanctum_token_created_at'];
+
     /**
      * Handle user login and update login timestamps with device info
      */
     public static function process_login(User $user): bool
     {
-        static::logDebug('Processing login for user: '.$user->email);
+        static::logDebug('Processing login for user '.$user->getKey());
 
         try {
             // Login the user
             Auth::login($user);
 
-            // Ensure Sanctum token exists for API access
-            $plainTextToken = self::ensure_sanctum_token($user);
-
-            // Store the token (encrypted at rest) for later retrieval by the web UI
-            self::save_user_meta($user->id, 'sanctum_plain_token', ConfSecret::encrypt($plainTextToken));
+            // The admin pages call the API with their session. The full-rights token older
+            // versions kept for them ends here.
+            self::end_web_token($user);
 
             // Update login timestamps and device info
             self::update_login_info($user);
@@ -37,7 +39,7 @@ class LoginHelper extends BaseAuthHelper
             // "Keep my account", EnsureAccountKept); they are emailed that someone signed in.
             \Iquesters\UserManagement\Support\AccountDeletion::onSignIn($user, gate: true);
 
-            static::logDebug('User logged in successfully: '.$user->email);
+            static::logDebug('User logged in successfully: '.$user->getKey());
 
             return true;
         } catch (\Exception $e) {
@@ -61,109 +63,23 @@ class LoginHelper extends BaseAuthHelper
     }
 
     /**
-     * Ensure user has a valid Sanctum token for API access
+     * The token the admin pages had for their API calls: there is none any more, they use the
+     * session. Still here because an older user-interface asks for it in every page.
      *
-     * @return string Returns the PLAIN TEXT token
-     */
-    private static function ensure_sanctum_token(User $user): string
-    {
-        static::logDebug('Ensuring Sanctum token for user: '.$user->email);
-
-        // Check if we already have a stored plain text token
-        $storedToken = UserMeta::where('ref_parent', $user->id)
-            ->where('meta_key', 'sanctum_plain_token')
-            ->where('status', 'active')
-            ->first();
-
-        if ($storedToken && ! empty($storedToken->meta_value)) {
-            static::logDebug('Found stored plain text token for user: '.$user->email);
-
-            // Verify the token still exists in database
-            $tokenExists = $user->tokens()
-                ->where('name', 'web-app')
-                ->exists();
-
-            $plain = self::decrypt_stored_token($storedToken->meta_value);
-
-            if ($tokenExists && $plain !== null) {
-                return $plain;
-            } else {
-                static::logDebug('Stored token no longer valid, creating new one');
-                // Token was revoked, delete the stored plain text token
-                $storedToken->delete();
-            }
-        }
-
-        // Create new token
-        $tokenResult = $user->createToken('web-app', ['*']);
-        $plainTextToken = $tokenResult->plainTextToken;
-
-        static::logDebug('New Sanctum token created for user: '.$user->email);
-
-        // Store token reference in user meta
-        self::save_user_meta($user->id, 'sanctum_token_created_at', Carbon::now()->toDateTimeString());
-
-        return $plainTextToken;
-    }
-
-    /**
-     * Get the current Sanctum token for the user
-     *
-     * @return string|null Returns the PLAIN TEXT token
+     * @deprecated removed in 3.0
      */
     public static function get_sanctum_token(User $user): ?string
     {
-        // Get the stored plain text token from user meta
-        $storedToken = UserMeta::where('ref_parent', $user->id)
-            ->where('meta_key', 'sanctum_plain_token')
-            ->where('status', 'active')
-            ->first();
-
-        if (! $storedToken || empty($storedToken->meta_value)) {
-            static::logDebug('No stored plain text token found for user: '.$user->email);
-
-            return null;
-        }
-
-        // Verify the token still exists in database
-        $tokenExists = $user->tokens()
-            ->where('name', 'web-app')
-            ->exists();
-
-        if (! $tokenExists) {
-            static::logWarning('Stored plain text token exists but database token was revoked');
-            // Clean up the stored token
-            $storedToken->delete();
-
-            return null;
-        }
-
-        $plain = self::decrypt_stored_token($storedToken->meta_value);
-
-        if ($plain === null) {
-            $storedToken->delete();
-
-            return null;
-        }
-
-        static::logDebug('Retrieved plain text token for user: '.$user->email);
-
-        return $plain;
+        return null;
     }
 
-    /**
-     * Stored tokens are encrypted (enc:...). Legacy plain values pass through;
-     * a value that can't be decrypted (e.g. APP_KEY rotated) counts as missing.
-     */
-    private static function decrypt_stored_token(?string $value): ?string
+    /** End the admin pages' token of older versions, and its stored copy. App tokens stay. */
+    private static function end_web_token(User $user): void
     {
-        try {
-            $plain = ConfSecret::decrypt($value);
-        } catch (\Throwable) {
-            return null;
+        if (method_exists($user, 'tokens')) {
+            $user->tokens()->where('name', self::WEB_TOKEN)->delete();
         }
-
-        return is_string($plain) && $plain !== '' ? $plain : null;
+        UserMeta::query()->where('ref_parent', $user->getKey())->whereIn('meta_key', self::WEB_TOKEN_METAS)->delete();
     }
 
     /**
@@ -216,24 +132,19 @@ class LoginHelper extends BaseAuthHelper
         self::save_user_meta($user->id, 'login_locale', self::get_locale());
         self::save_user_meta($user->id, 'login_timezone', self::get_timezone());
 
-        static::logDebug('Login info updated for user: '.$user->email);
+        static::logDebug('Login info updated for user '.$user->getKey());
     }
 
     /**
-     * Logout user and revoke Sanctum tokens
+     * Signing out on the website: this browser only. The apps and other browsers stay signed in
+     * (everywhere: Support\AccountDeletion::signOutEverywhere()). The caller ends the session.
      */
     public static function process_logout(User $user): bool
     {
         try {
-            // Revoke ALL Sanctum tokens for this user
-            $user->tokens()->delete();
+            self::end_web_token($user);
 
-            // Delete stored plain text tokens
-            UserMeta::where('ref_parent', $user->id)
-                ->where('meta_key', 'sanctum_plain_token')
-                ->delete();
-
-            static::logDebug('All Sanctum tokens revoked for user: '.$user->email);
+            static::logDebug('Signed out on the website: user '.$user->getKey());
 
             return true;
         } catch (\Exception $e) {

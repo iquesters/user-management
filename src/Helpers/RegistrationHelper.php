@@ -47,7 +47,7 @@ class RegistrationHelper extends BaseAuthHelper
         }
         $resolvedName = $resolvedName !== '' ? $resolvedName : self::default_name_for_identifier($resolvedIdentifier);
 
-        static::logInfo('Registering new user using primary identifier.', [
+        static::logDebug('Registering new user using primary identifier.', [
             'auth_method' => 'registration',
             'operation' => 'register_user',
             'identifier_type' => $identifierType,
@@ -79,7 +79,7 @@ class RegistrationHelper extends BaseAuthHelper
         if ($existingUserCount === 0) {
             // This is the first-ever user
             $roleToAssign = $superAdminRole;
-            static::logInfo("Preparing to assign 'super-admin' role to first registered user: {$resolvedIdentifier}");
+            static::logDebug("Preparing to assign 'super-admin' role to the first registered user");
         } else {
             // Use configured default role
             $defaultRole = ConfProvider::from(Module::USER_MGMT)->default_user_role;
@@ -130,6 +130,8 @@ class RegistrationHelper extends BaseAuthHelper
 
         // 🆕 If super admin, assign all modules automatically
         if ($roleToAssign->name === 'super-admin') {
+            // Everyone else gets the default role: nothing to note.
+            \Iquesters\UserManagement\Support\SecurityActivity::rolesChanged($user, []);
             try {
                 $modules = \Iquesters\Foundation\Models\Module::active()->get();
 
@@ -144,7 +146,6 @@ class RegistrationHelper extends BaseAuthHelper
 
                 static::logInfo("All modules assigned to 'super-admin' automatically after first user registration.", [
                     'user_id' => $user->id,
-                    'user_email' => $user->email,
                     'total_modules' => $modules->count(),
                 ]);
 

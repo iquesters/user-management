@@ -31,8 +31,8 @@
     "spatie/laravel-permission": "^8.0",
     "laravel/socialite": "^5.16",
     "laravel/sanctum": "^4.0",
-    "iquesters/foundation": "^2.6",
-    "iquesters/user-interface": "^2.11",
+    "iquesters/foundation": "^2.7",
+    "iquesters/user-interface": "^2.12",
     "firebase/php-jwt": "^6.10|^7.0"
   },
   "suggest": {

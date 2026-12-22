@@ -5,10 +5,12 @@ namespace Iquesters\UserManagement\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Iquesters\Foundation\System\Traits\HasMetas;
 
 class OtpAttempt extends Model
 {
     use HasFactory;
+    use HasMetas;
 
     protected $table = 'otp_attempts';
 
@@ -22,6 +24,11 @@ class OtpAttempt extends Model
         'max_attempts',
         'consumed_at',
         'last_sent_at',
+        'request_ip',
+        'user_agent',
+        'delivery_status',
+        'delivery_status_updated_at',
+        'provider_message_id',
         'status',
         'created_by',
         'updated_by',
@@ -33,6 +40,7 @@ class OtpAttempt extends Model
         'expires_at' => 'datetime',
         'consumed_at' => 'datetime',
         'last_sent_at' => 'datetime',
+        'delivery_status_updated_at' => 'datetime',
         'created_by' => 'integer',
         'updated_by' => 'integer',
     ];
@@ -46,26 +54,5 @@ class OtpAttempt extends Model
     public function metas(): HasMany
     {
         return $this->hasMany(OtpAttemptMeta::class, 'ref_parent');
-    }
-
-    public function getMetaValue(string $key): ?string
-    {
-        return $this->metas()
-            ->where('meta_key', $key)
-            ->where('status', 'active')
-            ->value('meta_value');
-    }
-
-    public function setMetaValue(string $key, $value): OtpAttemptMeta
-    {
-        return $this->metas()->updateOrCreate(
-            ['meta_key' => $key],
-            [
-                'meta_value' => (string) $value,
-                'status' => 'active',
-                'created_by' => $this->created_by ?? null,
-                'updated_by' => $this->updated_by ?? null,
-            ]
-        );
     }
 }

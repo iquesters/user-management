@@ -7,7 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Validation\Rule;
 use Iquesters\Foundation\Http\Middleware\EnsureAdmin;
-use Iquesters\Foundation\System\Traits\Loggable;
+use Iquesters\UserManagement\Support\SecurityActivity;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
@@ -19,8 +19,6 @@ use Spatie\Permission\PermissionRegistrar;
  */
 class RoleFormController extends Controller
 {
-    use Loggable;
-
     public function show(Role $role): JsonResponse
     {
         return response()->json(['success' => true, 'data' => $this->payload($role)]);
@@ -52,7 +50,7 @@ class RoleFormController extends Controller
         $role->syncPermissions($validated['permissions'] ?? []);
         app(PermissionRegistrar::class)->forgetCachedPermissions();
 
-        static::logInfo('Role created', ['role_id' => $role->id]);
+        SecurityActivity::record('role_created', $role, ['permission_ids' => $role->permissions()->get()->modelKeys()]);
 
         return response()->json([
             'success' => true,
@@ -78,11 +76,12 @@ class RoleFormController extends Controller
             ], 422);
         }
 
+        $before = $role->permissions()->get()->modelKeys();
         $role->update(['name' => $validated['name']]);
         $role->syncPermissions($validated['permissions'] ?? []);
         app(PermissionRegistrar::class)->forgetCachedPermissions();
 
-        static::logInfo('Role updated', ['role_id' => $role->id, 'permissions' => count($validated['permissions'] ?? [])]);
+        SecurityActivity::roleChanged($role, $before);
 
         return response()->json([
             'success' => true,

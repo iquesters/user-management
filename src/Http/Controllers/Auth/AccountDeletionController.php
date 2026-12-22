@@ -18,7 +18,7 @@ use Iquesters\UserManagement\Support\Terms;
  *     tick box) or sign out;
  *   - /delete-account: a public page saying how to delete an account (app stores ask for
  *     one), with the way in for someone signed in.
- * Asking for the deletion is Settings → Delete account (ProfileController::destroy).
+ * Asking for the deletion is Settings → Your data & account (ProfileController::destroy).
  */
 class AccountDeletionController extends Controller
 {
@@ -69,7 +69,7 @@ class AccountDeletionController extends Controller
         if ($request->user() && ! AccountDeletion::isPending($request->user())) {
             return redirect()->route('settings', ['tab' => 'delete']);
         }
-        // Signing in from here leads on to Settings → Delete account.
+        // Signing in from here leads on to Settings → Your data & account.
         if (! $request->user()) {
             $request->session()->put('url.intended', route('settings', ['tab' => 'delete']));
         }

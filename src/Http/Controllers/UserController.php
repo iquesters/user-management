@@ -11,6 +11,7 @@ use Illuminate\Validation\Rule;
 use Iquesters\Foundation\Support\UserModel;
 use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\Organisation\Models\Organisation;
+use Iquesters\UserManagement\Support\SecurityActivity;
 use Spatie\Permission\Models\Role;
 use Iquesters\Foundation\Support\Uid;
 
@@ -24,7 +25,7 @@ class UserController extends Controller
     public function index()
     {
         try {
-            static::logInfo('Fetching all users');
+            static::logDebug('Fetching all users');
             $users = UserModel::query()->with('roles')->get();
             $roles = Role::all();
             static::logDebug('Users fetched successfully', ['count' => $users->count()]);
@@ -43,7 +44,7 @@ class UserController extends Controller
     public function create()
     {
         try {
-            static::logInfo('Displaying the user creation form');
+            static::logDebug('Displaying the user creation form');
             $roles = Role::all();
 
             return view('usermanagement::users.create', compact('roles'));
@@ -60,7 +61,7 @@ class UserController extends Controller
     public function store(Request $request)
     {
         try {
-            static::logInfo('Starting user creation process');
+            static::logDebug('Starting user creation process');
             $validated = $request->validate([
                 'name' => ['required', 'string', 'max:255'],
                 'email' => ['required', 'string', 'email', 'max:255', 'unique:users'],
@@ -70,7 +71,7 @@ class UserController extends Controller
                 'mobile' => ['required', 'digits_between:7,15'],
             ]);
 
-            static::logDebug('Validation passed', ['name' => $validated['name'], 'email' => $validated['email']]);
+            static::logDebug('Validation passed', ['fields' => array_keys($validated)]);
 
             // Clean and combine phone
             $mobile = preg_replace('/\D/', '', $request->mobile);
@@ -87,8 +88,9 @@ class UserController extends Controller
             static::logInfo('User created successfully', ['id' => $user->id]);
 
             $user->syncRoles($request->roles);
+            SecurityActivity::rolesChanged($user, []);
             static::logDebug('Roles synced for user', ['id' => $user->id, 'roles' => $request->roles]);
-            // Log::debug('organisation_uid', ['organisation_uid' => $request->organisation_uid]);
+            // static::logDebug('organisation_uid', ['organisation_uid' => $request->organisation_uid]);
             // If organisation_uid is provided, add the user to the organisation
             // @todo: get orgUid from route
             // if ($request->has('organisation_uid')) {
@@ -126,7 +128,7 @@ class UserController extends Controller
     {
         try {
             $user = UserModel::findOrFail($user);
-            static::logInfo('Displaying the user edit form', ['id' => $user->id]);
+            static::logDebug('Displaying the user edit form', ['id' => $user->id]);
             $roles = Role::all();
             $userRoles = $user->roles->pluck('id')->toArray();
 
@@ -145,7 +147,7 @@ class UserController extends Controller
     {
         try {
             $user = UserModel::findOrFail($user);
-            static::logInfo('Starting user update process', ['id' => $user->id]);
+            static::logDebug('Starting user update process', ['id' => $user->id]);
             $validated = $request->validate([
                 'name' => ['required', 'string', 'max:255'],
                 'email' => [
@@ -159,7 +161,7 @@ class UserController extends Controller
                 'roles' => ['required', 'array'],
             ]);
 
-            static::logDebug('Validation passed', ['name' => $validated['name'], 'email' => $validated['email']]);
+            static::logDebug('Validation passed', ['fields' => array_keys($validated)]);
 
             $user->name = $validated['name'];
             $user->email = $validated['email'];
@@ -171,7 +173,9 @@ class UserController extends Controller
             $user->save();
             static::logInfo('User updated successfully', ['id' => $user->id]);
 
+            $rolesBefore = SecurityActivity::roleIds($user);
             $user->syncRoles($request->roles);
+            SecurityActivity::rolesChanged($user, $rolesBefore);
             static::logDebug('Roles synced for user', ['id' => $user->id, 'roles' => $request->roles]);
 
             return redirect()->route('users.index')
@@ -190,7 +194,7 @@ class UserController extends Controller
     {
         try {
             $user = UserModel::findOrFail($user);
-            static::logInfo('Starting user deletion process', ['id' => $user->id]);
+            static::logDebug('Starting user deletion process', ['id' => $user->id]);
 
             // Prevent deleting yourself
             if ($user->id === Auth::user()->id) {

@@ -6,11 +6,18 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Iquesters\Foundation\Enums\Module;
+use Iquesters\Foundation\Rules\MobileNumber;
 use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\Foundation\Support\LocalTime;
+use Iquesters\Foundation\Support\PersonName;
+use Iquesters\Foundation\Support\Phone;
 use Iquesters\Foundation\System\Http\ApiResponse;
 use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Helpers\LoginHelper;
@@ -20,10 +27,16 @@ use Iquesters\UserManagement\Services\SignIn\SignInOutcome;
 use Iquesters\UserManagement\Services\SignIn\SignInService;
 use Iquesters\UserManagement\Support\AccountDeletion;
 use Iquesters\UserManagement\Support\AccountMerge;
+use Iquesters\UserManagement\Support\AccountPhone;
+use Iquesters\UserManagement\Support\DataDownload;
 use Iquesters\UserManagement\Support\GoogleAccounts;
+use Iquesters\UserManagement\Support\HourlyLimit;
 use Iquesters\UserManagement\Support\NameConfirmation;
+use Iquesters\UserManagement\Support\SavedGender;
 use Iquesters\UserManagement\Support\Terms;
+use Iquesters\UserManagement\Support\TimePreferences;
 use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
+use Laravel\Sanctum\PersonalAccessToken;
 
 /**
  * Sign-in for the website AND the apps: /api/user-management/v1/auth/… (routes/api.v1.php).
@@ -41,6 +54,7 @@ use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
  *                                                                 → apps {token, user} · website {redirect_url, user}
  *      or  POST auth/google   {id_token, device_name (apps), …}  → the same
  *   then GET/PATCH auth/me · POST auth/logout · GET/DELETE auth/devices
+ *   Download my data: POST auth/me/data/code · POST auth/me/data {code} (Settings on the website, the apps and this site)
  *   deleting the account: GET auth/me/deletion · DELETE auth/me {accept_terms} · POST auth/me/cancel-deletion {accept_terms}
  *     (user.deletion_pending + user.delete_after: the app shows only "Keep my account" until they choose)
  *
@@ -76,7 +90,8 @@ class AppAuthController extends Controller
      * whether Google is on and its web client ID (public: Google shows it in every page that
      * uses it). The apps read it instead of keeping their own copy, so turning Google on or
      * changing the client is a settings change only. phone_codes: whether a code can go to a
-     * mobile (WhatsApp sign-in on): off, a form's mobile box offers no Verify.
+     * mobile (WhatsApp sign-in on): off, a form's mobile box offers no Verify. deletion_days:
+     * how long a deleted account waits (account_deletion_days), for the pages that say so.
      */
     public function options(): JsonResponse
     {
@@ -86,6 +101,7 @@ class AppAuthController extends Controller
         return ApiResponse::success([
             'google' => ['enabled' => $clientId !== '', 'client_id' => $clientId !== '' ? $clientId : null],
             'phone_codes' => (bool) (ConfProvider::from(Module::USER_MGMT)->whatsapp_login->enabled ?? false),
+            'deletion_days' => AccountDeletion::days(),
         ]);
     }
 
@@ -243,15 +259,15 @@ class AppAuthController extends Controller
 
     /**
      * Settings in the app: the website's Settings form (form schema "user-profile"), the parts
-     * an app shows (name, mobile, date and time), with their values.
+     * an app shows (name, mobile, gender, date and time), with their values.
      */
     public function settings(Request $request): JsonResponse
     {
         $user = $request->user();
-        $schema = json_decode((string) \Illuminate\Support\Facades\DB::table('form_schemas')->where('slug', 'user-profile')->value('schema'), true) ?: [];
-        $keep = ['name', 'email', 'phone_code', 'phone', 'section_time', 'timezone', 'date_format', 'clock'];
+        $schema = json_decode((string) DB::table('form_schemas')->where('slug', 'user-profile')->value('schema'), true) ?: [];
+        $keep = ['name', 'email', 'phone_code', 'phone', 'gender', 'section_time', 'timezone', 'date_format', 'clock'];
         $fields = array_values(array_filter($schema['fields'] ?? [], fn ($f) => in_array($f['id'] ?? null, $keep, true)));
-        [$code, $number] = \Iquesters\Foundation\Support\Phone::split($user->phone);
+        [$code, $number] = Phone::split($user->phone);
 
         return ApiResponse::success([
             'form' => ['fields' => $fields, 'submit_label' => 'Save'],
@@ -260,16 +276,17 @@ class AppAuthController extends Controller
                 'email' => $user->email,
                 'phone_code' => $code,
                 'phone' => $number,
-                'timezone' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::TIMEZONE) ?? '',
-                'date_format' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::DATE_FORMAT) ?? '',
-                'clock' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::CLOCK) ?? '',
+                'gender' => SavedGender::of($user) ?? SavedGender::NONE,
+                'timezone' => $user->getMeta(TimePreferences::TIMEZONE) ?? '',
+                'date_format' => $user->getMeta(TimePreferences::DATE_FORMAT) ?? '',
+                'clock' => $user->getMeta(TimePreferences::CLOCK) ?? '',
             ],
         ], 'Settings.');
     }
 
     /**
      * Save the person's own name (e.g. the "What should we call you?" step after a first
-     * sign-in with a code), and from Settings their mobile and how dates and times are shown.
+     * sign-in with a code), and from Settings their mobile, gender and how dates and times are shown.
      * Like the website's Settings: the name and mobile are theirs now, so forms prefill them.
      */
     public function updateMe(Request $request): JsonResponse
@@ -277,10 +294,11 @@ class AppAuthController extends Controller
         $validator = Validator::make($request->all(), [
             'name' => ['required', 'string', 'max:255'],
             'timezone' => ['nullable', 'string', 'timezone:all'],
-            'date_format' => ['nullable', Rule::in(array_keys(\Iquesters\Foundation\Support\LocalTime::DATE_FORMATS))],
+            'date_format' => ['nullable', Rule::in(array_keys(LocalTime::DATE_FORMATS))],
             'clock' => ['nullable', Rule::in(['12', '24'])],
-            'phone_code' => ['nullable', Rule::in(\Iquesters\Foundation\Support\Phone::codes())],
-            'phone' => ['nullable', 'string', 'max:25', new \Iquesters\Foundation\Rules\MobileNumber('phone_code')],
+            'phone_code' => ['nullable', Rule::in(Phone::codes())],
+            'phone' => ['nullable', 'string', 'max:25', new MobileNumber('phone_code')],
+            'gender' => ['nullable', Rule::in(array_keys(SavedGender::choices()))],
         ], ['name.required' => 'Please enter your name.']);
         if ($validator->fails()) {
             return ApiResponse::validationError($validator->errors()->toArray(), $validator->errors()->first());
@@ -290,33 +308,50 @@ class AppAuthController extends Controller
         $user = $request->user();
         if ($request->has('phone')) {
             try {
-                \Iquesters\UserManagement\Support\AccountPhone::save($user, $validated['phone_code'] ?? null, $validated['phone'] ?? null);
-            } catch (\Illuminate\Validation\ValidationException $e) {
+                AccountPhone::save($user, $validated['phone_code'] ?? null, $validated['phone'] ?? null);
+            } catch (ValidationException $e) {
                 return ApiResponse::validationError($e->errors(), collect($e->errors())->flatten()->first());
             }
         }
         $user->update(['name' => trim((string) $validated['name'])]);
         NameConfirmation::confirm($user);
+        if ($request->has('gender')) {
+            SavedGender::save($user, $validated['gender'] ?? null);
+        }
         // Only when sent (the name step sends the name alone).
         if ($request->hasAny(['timezone', 'date_format', 'clock'])) {
-            \Iquesters\UserManagement\Support\TimePreferences::save($user, $validated);
+            TimePreferences::save($user, $validated);
         }
 
         return ApiResponse::success(['user' => $this->userData($user->fresh())], $request->has('phone') ? 'Settings saved.' : 'Name saved.');
     }
 
-    /** Sign out of this device (its token is removed). */
+    /** Sign out of this device: an app's token is removed, a website's session ends (this browser only). */
     public function logout(Request $request): JsonResponse
     {
-        $request->user()->currentAccessToken()?->delete();
+        if ($token = $this->ownToken($request)) {
+            $token->delete();
+        } elseif ($request->hasSession()) {
+            Auth::guard('web')->logoutCurrentDevice();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+        }
 
         return ApiResponse::success(null, 'Signed out.');
+    }
+
+    /** The app's token of this request; none with a session (Sanctum's TransientToken has no id). */
+    private function ownToken(Request $request): ?PersonalAccessToken
+    {
+        $token = $request->user()->currentAccessToken();
+
+        return $token instanceof PersonalAccessToken ? $token : null;
     }
 
     /** The devices signed in with the app. */
     public function devices(Request $request): JsonResponse
     {
-        $current = $request->user()->currentAccessToken()?->id;
+        $current = $this->ownToken($request)?->getKey();
         $devices = $request->user()->tokens()
             ->where('name', 'like', 'app:%')
             ->orderByDesc('last_used_at')
@@ -340,6 +375,59 @@ class AppAuthController extends Controller
         return $deleted
             ? ApiResponse::success(null, 'That device is signed out.')
             : ApiResponse::error('Device not found.', 404);
+    }
+
+    /**
+     * Download my data, step 1: a code to the person's own confirmed email or mobile
+     * (Support\DataDownload). Nothing in the request says whose data or where to send it.
+     */
+    public function dataCode(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        if ($wait = DataDownload::wait($user)) {
+            return ApiResponse::tooManyRequests(DataDownload::LIMITED, $wait);
+        }
+        $via = DataDownload::via($user);
+        if (! $via) {
+            return $this->refused(DataDownload::NO_CONTACT, 'contact');
+        }
+        $sent = DataDownload::sendCode($user, $via, $request->ip(), $request->userAgent());
+        if (! $sent['success']) {
+            return $this->refused((string) $sent['message'], 'contact');
+        }
+
+        return ApiResponse::success([
+            'identifier_type' => $via['identifier_type'],
+            'delivery_channel' => $via['delivery_channel'],
+            'masked_identifier' => $via['masked_identifier'],
+            'cooldown_seconds' => (int) ($sent['cooldown_seconds'] ?? 0),
+        ], $via['delivery_channel'] === 'email' ? 'We emailed you a code.' : 'We sent you a code on WhatsApp.');
+    }
+
+    /**
+     * Step 2: the code, and their data: `file` is what to save, under the name `file_name`. The
+     * activity log says that it was downloaded, never what was in it.
+     */
+    public function data(Request $request): JsonResponse
+    {
+        $request->validate(['code' => ['required', 'string', 'max:12']], ['code.required' => 'Enter the code.']);
+        $user = $request->user();
+        // Before the code is used up.
+        if ($wait = DataDownload::wait($user)) {
+            return ApiResponse::tooManyRequests(DataDownload::LIMITED, $wait);
+        }
+        $via = DataDownload::via($user);
+        if (! $via) {
+            return $this->refused(DataDownload::NO_CONTACT, 'code');
+        }
+        if ($refusal = DataDownload::refusal($user, $via, $request->string('code')->toString(), $request->ip())) {
+            return $this->refused($refusal, 'code');
+        }
+
+        return ApiResponse::success(
+            ['file_name' => 'my-data-'.now()->format('Y-m-d').'.json', 'file' => DataDownload::file($user)],
+            'Your data is downloaded. The file is private, so keep it safe.'
+        )->header('Cache-Control', 'no-store, private');
     }
 
     /**
@@ -429,9 +517,8 @@ class AppAuthController extends Controller
         if ($refusal = AccountMerge::cannotChange($user, $resolved)) {
             return $this->refused($refusal, 'identifier');
         }
-        $token = $user->currentAccessToken();
         $result = AccountMerge::verify($user, $resolved, $request->string('code')->toString(), $request->ip(), [
-            'token_id' => $token instanceof \Laravel\Sanctum\PersonalAccessToken ? (int) $token->getKey() : null,
+            'token_id' => $this->ownToken($request)?->getKey(),
             'session_id' => $request->hasSession() ? $request->session()->getId() : null,
         ]);
         if ($result['status'] === 'refused') {
@@ -507,7 +594,7 @@ class AppAuthController extends Controller
     {
         $resolved = $this->signIn->resolve($request->string('identifier')->toString(), $request->input('country_dial_code'));
         if (! $this->signIn->isValidIdentifier($resolved)) {
-            throw \Illuminate\Validation\ValidationException::withMessages(['identifier' => 'Enter an email address or a mobile number.']);
+            throw ValidationException::withMessages(['identifier' => 'Enter an email address or a mobile number.']);
         }
 
         return $resolved;
@@ -598,8 +685,9 @@ class AppAuthController extends Controller
     /** Apps (no reCAPTCHA): so many identify and code requests an hour from one network. */
     private function appNetworkLimit(Request $request): ?JsonResponse
     {
-        return $this->hourly('auth-app-ip:'.$request->ip(), 'app_sign_in_per_ip_hourly',
-            'Too many sign-in attempts from this network. Please try again in :minutes.');
+        $refusal = HourlyLimit::networkRefusal($request, 'auth-app-ip');
+
+        return $refusal ? ApiResponse::error($refusal, 429) : null;
     }
 
     /**
@@ -643,17 +731,12 @@ class AppAuthController extends Controller
      */
     private function hourly(string $key, string $setting, string $message, int $times = 1, bool $count = true): ?JsonResponse
     {
-        $max = (int) (ConfProvider::from(Module::USER_MGMT)->{$setting} ?? 0) * $times;
-        if ($max <= 0) {
-            return null;
+        if ($refusal = HourlyLimit::refusal($key, $setting, $message, $times, $count)) {
+            return ApiResponse::error($refusal, 429);
         }
-        if (RateLimiter::tooManyAttempts($key, $max)) {
-            $minutes = max(1, (int) ceil(RateLimiter::availableIn($key) / 60));
-            static::logInfo('Sign-in limit reached', ['limit' => $setting, 'ip' => request()->ip()]);
-
-            return ApiResponse::error(str_replace(':minutes', $minutes === 1 ? '1 minute' : "{$minutes} minutes", $message), 429);
+        if (! $count && HourlyLimit::max($setting, $times) > 0) {
+            $this->codeKeys[] = $key;
         }
-        $count ? RateLimiter::hit($key, 3600) : $this->codeKeys[] = $key;
 
         return null;
     }
@@ -727,9 +810,11 @@ class AppAuthController extends Controller
             'uid' => $user->uid ?? null,
             'name' => $user->name,
             // The name forms should prefill (null when only guessed from the email or phone).
-            'own_name' => \Iquesters\Foundation\Support\PersonName::real($user),
+            'own_name' => PersonName::real($user),
             'email' => $user->email,
             'email_verified' => ! empty($user->email_verified_at),
+            // It can't be changed (Google signs them in by it): no Change button.
+            'email_from_google' => AccountMerge::emailFromGoogle($user),
             'phone' => $user->phone,
             'phone_verified' => ! empty($user->phone_verified_at),
             // Their picture (uploaded, else the one Google shares); null: the initial is shown.
@@ -741,9 +826,9 @@ class AppAuthController extends Controller
             'delete_after' => AccountDeletion::deleteAfter($user)?->toIso8601String(),
             // How they chose to see dates and times (Settings); null: the device's own.
             'time' => [
-                'timezone' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::TIMEZONE) ?: null,
-                'date_format' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::DATE_FORMAT) ?: null,
-                'clock' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::CLOCK) ?: null,
+                'timezone' => $user->getMeta(TimePreferences::TIMEZONE) ?: null,
+                'date_format' => $user->getMeta(TimePreferences::DATE_FORMAT) ?: null,
+                'clock' => $user->getMeta(TimePreferences::CLOCK) ?: null,
             ],
         ];
     }

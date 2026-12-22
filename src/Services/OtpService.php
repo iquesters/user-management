@@ -2,7 +2,9 @@
 
 namespace Iquesters\UserManagement\Services;
 
+use Iquesters\Foundation\Support\Author;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -52,7 +54,7 @@ class OtpService
             'cooldown_seconds' => $cooldownSeconds,
         ];
 
-        static::logInfo('Processing OTP send request for login.', [
+        static::logDebug('Processing OTP send request for login.', [
             'auth_method' => $deliveryChannel.'_otp',
             'operation' => 'send_otp',
             'identifier_type' => $identifierType,
@@ -91,7 +93,7 @@ class OtpService
 
         $user = $this->identifierResolverService->findUserByIdentifier($identifierType, $normalizedIdentifier);
 
-        static::logInfo('Resolved login OTP user lookup.', [
+        static::logDebug('Resolved login OTP user lookup.', [
             'auth_method' => $deliveryChannel.'_otp',
             'operation' => 'send_otp',
             'identifier_type' => $identifierType,
@@ -129,7 +131,7 @@ class OtpService
         ?string $requestIp = null,
         ?string $userAgent = null
     ): array {
-        static::logInfo('Processing OTP resend request for login.', [
+        static::logDebug('Processing OTP resend request for login.', [
             'auth_method' => $deliveryChannel.'_otp',
             'operation' => 'resend_otp',
             'identifier_type' => $identifierType,
@@ -163,7 +165,7 @@ class OtpService
             'cooldown_seconds' => $cooldownSeconds,
         ];
 
-        static::logInfo('Processing OTP send request for registration.', [
+        static::logDebug('Processing OTP send request for registration.', [
             'auth_method' => $deliveryChannel.'_otp',
             'operation' => 'send_register_otp',
             'identifier_type' => $identifierType,
@@ -280,7 +282,7 @@ class OtpService
         $normalizedIdentifier = $this->normalizeIdentifier($identifierType, $identifierValue);
         $maskedIdentifier = $this->identifierResolverService->maskIdentifier($identifierType, $normalizedIdentifier);
 
-        static::logInfo('Processing OTP verification request.', [
+        static::logDebug('Processing OTP verification request.', [
             'auth_method' => $deliveryChannel.'_otp',
             'operation' => 'verify_otp',
             'identifier_type' => $identifierType,
@@ -329,7 +331,7 @@ class OtpService
         }
 
         return DB::transaction(function () use ($identifierType, $normalizedIdentifier, $deliveryChannel, $otp, $requestIp, $maskedIdentifier) {
-            $otpAttempt = OtpAttempt::query()
+            $otpAttempt = $this->ofPurpose(OtpAttempt::query())
                 ->where('identifier_type', $identifierType)
                 ->where('identifier_value', $normalizedIdentifier)
                 ->where('delivery_channel', $deliveryChannel)
@@ -430,7 +432,7 @@ class OtpService
                 $otpAttempt->forceFill(['attempt_count' => $attemptCount])->save();
                 $this->hitVerificationLimiter($deliveryChannel, $requestIp);
 
-                static::logWarning('OTP verification rejected because the provided code did not match.', [
+                static::logInfo('OTP verification rejected because the provided code did not match.', [
                     'auth_method' => $deliveryChannel.'_otp',
                     'operation' => 'verify_otp',
                     'identifier_type' => $identifierType,
@@ -549,7 +551,7 @@ class OtpService
             return $genericResponse + ['limited' => true];
         }
 
-        $latestActiveAttempt = OtpAttempt::query()
+        $latestActiveAttempt = $this->ofPurpose(OtpAttempt::query())
             ->where('identifier_type', $identifierType)
             ->where('identifier_value', $identifierValue)
             ->where('delivery_channel', $deliveryChannel)
@@ -575,7 +577,7 @@ class OtpService
             ];
         }
 
-        OtpAttempt::query()
+        $this->ofPurpose(OtpAttempt::query())
             ->where('identifier_type', $identifierType)
             ->where('identifier_value', $identifierValue)
             ->where('delivery_channel', $deliveryChannel)
@@ -587,6 +589,8 @@ class OtpService
         $otp = $this->generateOtp((int) $config->otp_length);
         $now = now();
         $otpAttempt = OtpAttempt::create([
+            'created_by' => Author::current(),
+            'updated_by' => Author::current(),
             'identifier_type' => $identifierType,
             'identifier_value' => $identifierValue,
             'delivery_channel' => $deliveryChannel,
@@ -595,15 +599,18 @@ class OtpService
             'attempt_count' => 0,
             'max_attempts' => (int) $config->max_attempts,
             'last_sent_at' => $now,
+            'request_ip' => $requestIp !== null && $requestIp !== '' ? substr((string) $requestIp, 0, 45) : null,
+            'user_agent' => $userAgent !== null && $userAgent !== '' ? substr((string) $userAgent, 0, 1000) : null,
+            'delivery_status' => 'queued',
+            'delivery_status_updated_at' => $now,
             'status' => 'active',
         ]);
+        // Before it is sent: from the first moment it works only for what it was asked for.
+        if ($this->boundTo !== null) {
+            $otpAttempt->setMeta(self::BOUND_TO, $this->boundTo);
+        }
 
-        $otpAttempt->setMetaValue('request_ip', (string) $requestIp);
-        $otpAttempt->setMetaValue('user_agent', substr((string) $userAgent, 0, 1000));
-        $otpAttempt->setMetaValue('delivery_status', 'queued');
-        $otpAttempt->setMetaValue('delivery_status_updated_at', $now->toDateTimeString());
-
-        static::logInfo('Created OTP attempt.', [
+        static::logDebug('Created OTP attempt.', [
             'auth_method' => $deliveryChannel.'_otp',
             'operation' => $authOperation,
             'identifier_type' => $identifierType,
@@ -623,9 +630,11 @@ class OtpService
                 'purpose' => $this->purpose,
             ]);
 
-            $otpAttempt->setMetaValue('provider_message_id', (string) ($deliveryResult['provider_message_id'] ?? ''));
-            $otpAttempt->setMetaValue('delivery_status', (string) ($deliveryResult['delivery_status'] ?? 'sent'));
-            $otpAttempt->setMetaValue('delivery_status_updated_at', now()->toDateTimeString());
+            $otpAttempt->forceFill([
+                'provider_message_id' => ($deliveryResult['provider_message_id'] ?? '') !== '' ? substr((string) $deliveryResult['provider_message_id'], 0, 191) : null,
+                'delivery_status' => (string) ($deliveryResult['delivery_status'] ?? 'sent'),
+                'delivery_status_updated_at' => now(),
+            ])->save();
 
             $this->hitSendRateLimiters($deliveryChannel, $identifierType, $identifierValue, $requestIp);
 
@@ -637,13 +646,11 @@ class OtpService
                 'masked_identifier' => $maskedIdentifier,
                 'user_id' => $user?->id,
                 'otp_attempt_id' => $otpAttempt->id,
-                'provider_message_id' => $otpAttempt->getMetaValue('provider_message_id'),
-                'delivery_status' => $otpAttempt->getMetaValue('delivery_status'),
+                'provider_message_id' => $otpAttempt->provider_message_id,
+                'delivery_status' => $otpAttempt->delivery_status,
             ]);
         } catch (\Throwable $throwable) {
-            $otpAttempt->forceFill(['status' => 'failed'])->save();
-            $otpAttempt->setMetaValue('delivery_status', 'failed');
-            $otpAttempt->setMetaValue('delivery_status_updated_at', now()->toDateTimeString());
+            $otpAttempt->forceFill(['status' => 'failed', 'delivery_status' => 'failed', 'delivery_status_updated_at' => now()])->save();
 
             static::logError('OTP delivery failed.', [
                 'auth_method' => $deliveryChannel.'_otp',
@@ -685,7 +692,10 @@ class OtpService
         return ConfProvider::from(Module::USER_MGMT)->whatsapp_login;
     }
 
-    /** What the codes this service sends are for: 'sign_in', or 'verify' (an email added to an account). */
+    /** Meta of a code that works only for one purpose of one person ("data_download:12"). */
+    private const BOUND_TO = 'bound_to';
+
+    /** What the codes this service sends are for: 'sign_in', 'verify' (an email added to an account) or 'data_download'. */
     private string $purpose = 'sign_in';
 
     /** The same service, its codes worded as confirming an email added to an account. */
@@ -695,6 +705,30 @@ class OtpService
         $copy->purpose = 'verify';
 
         return $copy;
+    }
+
+    /** Null: a code to sign in or to confirm an address; else the only thing it works for (BOUND_TO). */
+    private ?string $boundTo = null;
+
+    /**
+     * The same service for the code that lets this person download their data: it works for
+     * nothing else and nobody else, and no other code works for it.
+     */
+    public function forDataDownload(Model $user): static
+    {
+        $copy = clone $this;
+        $copy->purpose = 'data_download';
+        $copy->boundTo = 'data_download:'.$user->getKey();
+
+        return $copy;
+    }
+
+    /** Only the codes made for what this service is for now. */
+    private function ofPurpose(Builder $attempts): Builder
+    {
+        return $this->boundTo === null
+            ? $attempts->whereDoesntHave('metas', fn ($meta) => $meta->where('meta_key', self::BOUND_TO))
+            : $attempts->whereHas('metas', fn ($meta) => $meta->where('meta_key', self::BOUND_TO)->where('meta_value', $this->boundTo));
     }
 
     /** Whether codes can be sent this way just now (email always; WhatsApp when switched on). */

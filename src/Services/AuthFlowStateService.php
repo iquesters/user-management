@@ -3,11 +3,13 @@
 namespace Iquesters\UserManagement\Services;
 
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Iquesters\Foundation\System\Traits\Loggable;
 
 class AuthFlowStateService
 {
+    use Loggable;
+
     protected const SESSION_ROOT = 'user_management.auth_flows';
 
     /**
@@ -18,7 +20,7 @@ class AuthFlowStateService
         $flowToken = Str::random(48);
         $this->putFlowState($request, $scope, $flowToken, $state);
 
-        Log::info('Created auth flow state token.', [
+        static::logDebug('Created auth flow state token.', [
             'auth_method' => 'auth_flow_state',
             'operation' => 'create_flow',
             'scope' => $scope,

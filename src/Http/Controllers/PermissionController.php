@@ -5,6 +5,7 @@ namespace Iquesters\UserManagement\Http\Controllers;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Validation\Rule;
+use Iquesters\UserManagement\Support\SecurityActivity;
 use Spatie\Permission\Models\Permission;
 
 class PermissionController extends Controller
@@ -36,7 +37,8 @@ class PermissionController extends Controller
             'name' => ['required', 'string', 'max:255', 'unique:permissions,name'],
         ]);
 
-        Permission::create(['name' => $request->name, 'guard_name' => 'web']);
+        $permission = Permission::create(['name' => $request->name, 'guard_name' => 'web']);
+        SecurityActivity::record('permission_created', $permission);
 
         return redirect()->route('permissions.index')
             ->with('success', 'Permission created successfully');
@@ -65,6 +67,9 @@ class PermissionController extends Controller
         ]);
 
         $permission->update(['name' => $request->name]);
+        if ($permission->wasChanged('name')) {
+            SecurityActivity::record('permission_changed', $permission, ['changed' => ['name']]);
+        }
 
         return redirect()->route('permissions.index')
             ->with('success', 'Permission updated successfully');
@@ -76,6 +81,7 @@ class PermissionController extends Controller
     public function destroy(Permission $permission)
     {
         $permission->delete();
+        SecurityActivity::record('permission_deleted', $permission);
 
         return redirect()->route('permissions.index')
             ->with('success', 'Permission deleted successfully');

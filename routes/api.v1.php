@@ -37,6 +37,10 @@ Route::prefix('auth')->name('auth.')->group(function () {
         Route::get('me', [AppAuthController::class, 'me'])->name('me');
         Route::patch('me', [AppAuthController::class, 'updateMe'])->name('me.update');
         Route::get('settings', [AppAuthController::class, 'settings'])->name('settings');
+        // Download my data: a code to their own confirmed email or mobile, then the file
+        // (Support\DataDownload, which also counts the files: 3 an hour).
+        Route::post('me/data/code', [AppAuthController::class, 'dataCode'])->middleware('throttle:10,1,user-data-code')->name('me.data.code');
+        Route::post('me/data', [AppAuthController::class, 'data'])->middleware('throttle:10,1,user-data-download')->name('me.data');
         // Deleting the account (Support\AccountDeletion): what is in the way, ask, keep it.
         Route::get('me/deletion', [AppAuthController::class, 'deletion'])->name('me.deletion');
         Route::delete('me', [AppAuthController::class, 'destroy'])->name('me.destroy');

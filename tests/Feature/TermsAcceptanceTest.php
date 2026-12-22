@@ -4,6 +4,7 @@ namespace Iquesters\UserManagement\Tests\Feature;
 
 use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\UserManagement\Models\TermsAgreement;
 use Iquesters\UserManagement\Models\UserMeta;
 use Iquesters\UserManagement\Support\Terms;
 use Iquesters\UserManagement\Tests\TestCase;
@@ -26,6 +27,24 @@ class TermsAcceptanceTest extends TestCase
 
         $this->assertTrue(Terms::hasAccepted($user));
         $this->get('/dashboard')->assertOk();
+    }
+
+    public function test_every_agreement_is_kept_not_only_the_last(): void
+    {
+        $user = $this->makeUser('user');
+        TermsAgreement::query()->where('user_id', $user->id)->delete();
+        $this->actingAs($user);
+
+        Terms::record($user);
+        ConfProvider::from(Module::USER_MGMT)->update(['terms_version' => '2027-01-01']);
+        ConfProvider::forget();
+        Terms::record($user);
+
+        $this->assertSame([Terms::version() === '2027-01-01' ? '2026-11-25' : Terms::version(), '2027-01-01'],
+            TermsAgreement::query()->where('user_id', $user->id)->orderBy('id')->pluck('version')->all());
+        // The metas say the latest.
+        $this->assertSame('2027-01-01', $user->getMeta(Terms::META_VERSION));
+        $this->assertTrue(Terms::hasAccepted($user));
     }
 
     public function test_a_new_terms_version_asks_again(): void

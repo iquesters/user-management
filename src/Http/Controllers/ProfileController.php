@@ -80,6 +80,7 @@ class ProfileController extends Controller
             // The mobile as two fields (stored as one: "+919800000001").
             'phone_code' => \Iquesters\Foundation\Support\Phone::split($user->phone)[0],
             'phone' => \Iquesters\Foundation\Support\Phone::split($user->phone)[1],
+            'gender' => \Iquesters\UserManagement\Support\SavedGender::of($user) ?? \Iquesters\UserManagement\Support\SavedGender::NONE,
             'theme' => $user->getMeta('theme') ?? '',
             // How dates and times are shown to them (empty: their device's).
             'timezone' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::TIMEZONE) ?? '',
@@ -99,6 +100,7 @@ class ProfileController extends Controller
             'clock' => ['nullable', Rule::in(['12', '24'])],
             'phone_code' => ['nullable', Rule::in(\Iquesters\Foundation\Support\Phone::codes())],
             'phone' => ['nullable', 'string', 'max:25', new \Iquesters\Foundation\Rules\MobileNumber('phone_code')],
+            'gender' => ['nullable', Rule::in(array_keys(\Iquesters\UserManagement\Support\SavedGender::choices()))],
         ]);
 
         $user = $request->user();
@@ -109,6 +111,9 @@ class ProfileController extends Controller
         // Their own name now (no longer a guess from their email): forms prefill it.
         \Iquesters\UserManagement\Support\NameConfirmation::confirm($user);
         \Iquesters\UserManagement\Support\TimePreferences::save($user, $validated);
+        if ($request->has('gender')) {
+            \Iquesters\UserManagement\Support\SavedGender::save($user, $validated['gender'] ?? null);
+        }
 
         // Empty theme = back to the application default.
         if (empty($validated['theme'])) {
@@ -193,7 +198,7 @@ class ProfileController extends Controller
     }
 
     /**
-     * Delete my account (Settings → Delete account, form schema "user-delete-account"):
+     * Delete my account (Settings → Your data & account, form schema "user-delete-account"):
      * the Terms box ticked, nothing unsettled, then it waits (AccountDeletion: signed out
      * everywhere now, deleted for good after account_deletion_days; signing in and choosing
      * "Keep my account" stops it).

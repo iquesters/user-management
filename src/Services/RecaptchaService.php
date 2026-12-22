@@ -3,12 +3,14 @@
 namespace Iquesters\UserManagement\Services;
 
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
 use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\Foundation\System\Traits\Loggable;
 
 class RecaptchaService
 {
+    use Loggable;
+
     protected $secretKey;
 
     protected $siteKey;
@@ -21,7 +23,7 @@ class RecaptchaService
         $this->siteKey = $recaptcha ? $recaptcha->site_key : null;
 
         // Debug logging
-        Log::debug('RecaptchaService initialized', [
+        static::logDebug('RecaptchaService initialized', [
             'has_secret_key' => ! empty($this->secretKey),
             'has_site_key' => ! empty($this->siteKey),
             'recaptcha_config' => $recaptcha,
@@ -30,7 +32,7 @@ class RecaptchaService
 
     public function verify($token, $action = null, $minScore = 0.5)
     {
-        Log::info('reCAPTCHA verification attempt', [
+        static::logDebug('reCAPTCHA verification attempt', [
             'action' => $action,
             'min_score' => $minScore,
             'ip' => request()->ip(),
@@ -39,7 +41,7 @@ class RecaptchaService
 
         // Check if reCAPTCHA is configured
         if (empty($this->secretKey)) {
-            Log::warning('reCAPTCHA secret key not configured');
+            static::logWarning('reCAPTCHA secret key not configured');
 
             return [
                 'success' => false,
@@ -55,10 +57,10 @@ class RecaptchaService
 
         $result = $response->json();
 
-        Log::info('reCAPTCHA API response', $result);
+        static::logDebug('reCAPTCHA API response', $result);
 
         if (! $result['success']) {
-            Log::warning('reCAPTCHA verification failed', $result);
+            static::logWarning('reCAPTCHA verification failed', $result);
 
             return [
                 'success' => false,
@@ -111,7 +113,7 @@ class RecaptchaService
         $hasSecretKey = ! empty($this->secretKey);
         $hasSiteKey = ! empty($this->siteKey);
 
-        Log::debug('reCAPTCHA enabled check', [
+        static::logDebug('reCAPTCHA enabled check', [
             'enabled' => $enabled,
             'has_secret_key' => $hasSecretKey,
             'has_site_key' => $hasSiteKey,

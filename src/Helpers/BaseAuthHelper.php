@@ -2,13 +2,15 @@
 
 namespace Iquesters\UserManagement\Helpers;
 
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Request;
+use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Models\UserMeta;
 use Iquesters\Foundation\Support\Uid;
 
 abstract class BaseAuthHelper
 {
+    use Loggable;
+
     /**
      * Generate a unique ULID for user
      */
@@ -83,7 +85,7 @@ abstract class BaseAuthHelper
 
             return 'UNKNOWN';
         } catch (\Exception $e) {
-            Log::warning('Could not determine country: '.$e->getMessage());
+            static::logWarning('Could not determine country: '.$e->getMessage());
 
             return 'UNKNOWN';
         }

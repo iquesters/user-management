@@ -76,6 +76,8 @@ The account with that Google email, made on first sign-in (`accept_terms` needed
 | `POST logout` | Signs this device out (its token is removed) |
 | `GET devices` | `response_schema.data.devices`: `id`, `name`, `last_used_at`, `signed_in_at`, `this_device` |
 | `DELETE devices/{id}` | Signs that device out (e.g. a lost phone) |
+| `POST me/data/code` (no body) | Download my data, step 1: a code to the person's own confirmed email, else mobile: `delivery_channel`, `masked_identifier`, `cooldown_seconds`. No confirmed one: `422` on `contact` |
+| `POST me/data` with `{"code": "…"}` | Step 2: `file` (everything the modules keep about them, as `php artisan person:export` makes) and `file_name` to save it under. Only that code works, once; a wrong one: `422` on `code`. 3 files an hour (`429`; wrong codes don't count). The activity log says it was downloaded, not what was in it |
 | `GET me/deletion` | Before "Delete your account?": `days`, `can_delete`, `blockers` (what to settle first) |
 | `DELETE me` with `{"accept_terms": true}` | Starts the countdown to delete the account (app stores require it in the app); see below |
 | `POST me/cancel-deletion` with `{"accept_terms": true}` | "Keep my account" |
@@ -90,12 +92,12 @@ No token or a removed one: `401`.
 Like Wiimo: a countdown that can be stopped (`Support\AccountDeletion`).
 
 1. Before the confirm sheet, `GET me/deletion` → `{days, can_delete, blockers, deletion_pending, delete_after}`. `blockers` are sentences for the person ("Your paid registration for "Reunion Dinner" on 3 Jan 2027. Cancel it first, or wait until the event is over."): the only super admin, the only admin of an organisation, an upcoming paid registration, a payment being checked. Show them instead of the confirm button.
-2. The sheet (Wiimo's wording): "Delete your account?", "This starts a {days}-day countdown, and you can cancel any time before it ends.", the three points (logged out of every device right away; after {days} days deleted for good; sign in again before then and choose Keep my account to stop it), the Terms tick box, **Delete account**.
+2. The sheet (Wiimo's wording): "Delete your account?", "This starts a {days}-day countdown, and you can cancel any time before it ends.", the three points (logged out of every device right away; after {days} days deleted for good; sign in again before then and choose Keep my account to stop it), the tick box *I understand my account will be deleted after {days} days.* (sent as `accept_terms`), **Delete account**.
 3. `DELETE me` with `{"accept_terms": true}` (older apps send `confirm`) → `{delete_after, days}`, message "Deletion scheduled. Sign in within 30 days and choose Keep my account to cancel." Every token of the person is removed, this one too: sign out locally and show the message. Something unsettled: `422` with `response_schema.errors.account` (the blockers). Asking again keeps the first date. An email gives the date.
 4. Signing in while it waits (with `deletion_gate: true`): the sign-in answer and `GET me` say `user.deletion_pending: true` and `user.delete_after` (ISO 8601). Show only the gate, also after the app restarts: warning icon, "Your account is scheduled for deletion", "Your account will be deleted for good on {date}. Do you want to keep it?", the Terms tick box, **Keep my account** (off until ticked), **Log out**, "If you log out, the deletion goes ahead on the date above." An email tells the person someone signed in.
 5. **Keep my account**: `POST me/cancel-deletion` with `{"accept_terms": true}` (`422` without it; fine when nothing is waiting) → `{cancelled, user}`; toast "Welcome back. Your account deletion has been cancelled." An email says so.
 
-When the wait is over (`account_deletion_days`, 30 by default) the daily `user-management:delete-accounts` wipes the account: name "Deleted user", no email, mobile, password, devices, roles or settings; each module blanks its own rows (foundation `AccountLifecycle`) and keeps them (payments, orders, registrations). The website has the same flow: Settings → Delete account, and `/account/keep` instead of every page while it waits; `/delete-account` is a public page saying how (for the app stores).
+When the wait is over (`account_deletion_days`, 30 by default) the daily `user-management:delete-accounts` wipes the account: name "Deleted user", no email, mobile, password, devices, roles or settings; each module blanks its own rows (foundation `AccountLifecycle`) and keeps them (payments, orders, registrations). The website has the same flow: Settings → Your data & account → Delete account, and `/account/keep` instead of every page while it waits; `/delete-account` is a public page saying how (for the app stores).
 
 ## Email, mobile and combining accounts
 

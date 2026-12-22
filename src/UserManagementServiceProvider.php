@@ -49,6 +49,9 @@ class UserManagementServiceProvider extends BaseServiceProvider
         // The sign-in code email, as an editable app message when notifications is installed.
         \Iquesters\UserManagement\Support\SignInCodeEmail::register();
 
+        // Delete account: a form built when it is opened.
+        \Iquesters\UserManagement\Support\DeleteAccountForm::register();
+
         // How dates and times are shown to each person (Settings → Date and time): foundation LocalTime asks here first.
         \Iquesters\UserManagement\Support\TimePreferences::register();
 
@@ -56,12 +59,19 @@ class UserManagementServiceProvider extends BaseServiceProvider
         \Iquesters\UserManagement\Support\NameConfirmation::register();
         // Whether an account's mobile is one they saved in Settings (foundation PersonPhone asks here).
         \Iquesters\UserManagement\Support\PhoneConfirmation::register();
+        // The gender they keep in their profile (foundation PersonGender asks here).
+        \Iquesters\UserManagement\Support\SavedGender::register();
+
+        // Passwords, roles, statuses, merged and deleted accounts in the activity log.
+        \Iquesters\UserManagement\Support\SecurityActivity::register();
 
         // Once after updating to 2.5.1: code sign-ups wrongly marked as having confirmed the guessed name.
         if ($this->app->runningInConsole()) {
             $this->commands([
                 \Iquesters\UserManagement\Console\UnconfirmGuessedNames::class,
                 \Iquesters\UserManagement\Console\DeleteAccounts::class,
+                \Iquesters\UserManagement\Console\PruneIdleTokens::class,
+                \Iquesters\UserManagement\Console\PruneSignInCodes::class,
             ]);
         }
 
@@ -69,6 +79,10 @@ class UserManagementServiceProvider extends BaseServiceProvider
         \Iquesters\UserManagement\Support\AccountEmails::register();
         $this->callAfterResolving(\Illuminate\Console\Scheduling\Schedule::class, function ($schedule) {
             $schedule->command('user-management:delete-accounts')->dailyAt('03:30')->withoutOverlapping()->onOneServer();
+            // Sign-in tokens not used for token_idle_days days end.
+            $schedule->command('user-management:prune-tokens')->dailyAt('03:40')->withoutOverlapping()->onOneServer();
+            // Records of sign-in codes older than sign_in_code_keep_days days go.
+            $schedule->command('user-management:prune-codes')->dailyAt('03:45')->withoutOverlapping()->onOneServer();
         });
 
         Assets::registerRoutes();

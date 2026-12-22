@@ -35,7 +35,7 @@ There is no `config/user-management.php` and no `.env` keys; the DB is the only 
 | `default_dial_code` | `DEFAULT_DIAL_CODE` | empty | Sign-in: a mobile typed without `+` (and sent without a country code) is read as a number of this code, e.g. `+91`; empty = kept as typed ([app-sign-in-api.md](app-sign-in-api.md#sign-in-with-a-code-email-or-whatsapp)) |
 | `account_deletion_days` | `ACCOUNT_DELETION_DAYS` | `30` | Deleting an account waits this many days (1–365) before it is wiped; signing in and choosing Keep my account stops it ([app-sign-in-api.md](app-sign-in-api.md#deleting-the-account)) |
 | `codes_per_address_hourly` | `CODES_PER_ADDRESS_HOURLY` | `5` | Sign-in codes one email or mobile is sent in an hour from one network; from anywhere, 3 times as many. Only codes really sent count (0: no limit) |
-| `app_sign_in_per_ip_hourly` | `APP_SIGN_IN_PER_IP_HOURLY` | `60` | Identify and code requests in an hour from one network, for requests reCAPTCHA didn't check: the apps, and the website's pages while reCAPTCHA is off (0: no limit) |
+| `app_sign_in_per_ip_hourly` | `APP_SIGN_IN_PER_IP_HOURLY` | `60` | Identify and code requests in an hour from one network, for requests reCAPTCHA didn't check: the apps, and the website's pages while reCAPTCHA is off (0: no limit). The older sign-in steps (`auth/identify`, `auth/otp/send`, `auth/otp/resend`) have the same number, counted on their own |
 | `app_whatsapp_codes_hourly` | `APP_WHATSAPP_CODES_HOURLY` | `300` | WhatsApp codes (paid per message) in an hour for all those requests together (0: no limit) |
 
 ## Auth form type
@@ -64,6 +64,7 @@ Every auth form is a form schema, seeded by `php artisan user-management:seed`:
 | Verify email | `verification-send-form`, `logout-form` |
 | Accept terms | `accept-terms`, `logout-form` |
 | Delete account (Settings) | `user-delete-account` (`user-delete-account-email`: the same, deprecated) |
+| Download my data: the code (Settings → Your data & account) | `account-data-code` |
 | Keep my account | `account-keep`, `logout-form` |
 | Settings → Sign-in details (add or change email or mobile, combine accounts) | `account-contact`, `account-contact-verify`, `account-merge` |
 | Unified sign-in | `unified-identify-email`, `unified-identify-phone`, `unified-verify-otp`, `unified-login-with-password`, `unified-register-details` |

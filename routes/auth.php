@@ -81,10 +81,10 @@ Route::middleware('web')->group(function () {
         // Email Verification
         Route::get('verify-email', EmailVerificationPromptController::class)->name('verification.notice');
         Route::get('verify-email/{id}/{hash}', VerifyEmailController::class)
-            ->middleware(['signed', 'throttle:6,1'])
+            ->middleware(['signed', 'throttle:6,1,verify-email'])
             ->name('verification.verify');
         Route::post('email/verification-notification', [EmailVerificationNotificationController::class, 'store'])
-            ->middleware('throttle:6,1')
+            ->middleware('throttle:6,1,verify-email-send')
             ->name('verification.send');
 
         // Password & Logout

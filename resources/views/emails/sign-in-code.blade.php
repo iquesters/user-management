@@ -16,13 +16,18 @@
             </td></tr>
             <tr><td style="padding:24px;font-size:15px;line-height:1.6;">
                 <p style="margin:0 0 14px;">Hi there,</p>
-                @if (! empty($verify))
+                @if ($purpose === 'data_download')
+                <p style="margin:0 0 14px;">Here's your code to download your data from <strong>{{ $app }}</strong>:</p>
+                @elseif ($purpose === 'verify')
                 <p style="margin:0 0 14px;">Here's your code to confirm this email address for your <strong>{{ $app }}</strong> account:</p>
                 @else
                 <p style="margin:0 0 14px;">Here's your code to sign in to <strong>{{ $app }}</strong>:</p>
                 @endif
                 <p style="margin:6px 0 18px;"><span style="display:inline-block;padding:12px 22px;border-radius:10px;background:#f1f3f7;font-size:30px;font-weight:700;letter-spacing:8px;font-family:Consolas,Menlo,monospace;color:#111827;">{{ $code }}</span></p>
-                @if (! empty($verify))
+                @if ($purpose === 'data_download')
+                <p style="margin:0 0 14px;">Enter it in Settings, where you asked for it. It works for the next <strong>{{ $minutes }} minutes</strong> and only once.</p>
+                <p style="margin:0 0 14px;"><strong>Didn't ask for this?</strong> Don't share this code with anyone. Someone may be using your account: check your signed-in devices.</p>
+                @elseif ($purpose === 'verify')
                 <p style="margin:0 0 14px;">Enter it where you asked for it (the form you're filling in, or Sign-in details). It works for the next <strong>{{ $minutes }} minutes</strong> and only once.</p>
                 <p style="margin:0 0 14px;"><strong>Didn't ask for this?</strong> Simply ignore this email: nothing changes without this code.</p>
                 @else

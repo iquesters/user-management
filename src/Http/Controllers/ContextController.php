@@ -114,8 +114,8 @@ class ContextController extends Controller
     {
         $redirect_url = SafeRedirect::url($redirect_url); // same-site only (open-redirect guard)
         $base_url = URL::to('/').'/';
-        static::logInfo('Redirect URL: '.$redirect_url);
-        static::logInfo('Base URL: '.$base_url);
+        static::logDebug('Redirect URL: '.$redirect_url);
+        static::logDebug('Base URL: '.$base_url);
         if ($redirect_url != null && $redirect_url != $base_url) {
             Session::put('redirect_url', $redirect_url);
         } else {

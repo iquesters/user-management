@@ -5,6 +5,60 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+### Fixed (22 Dec): the API with a website session
+- **`GET auth/devices` and `POST auth/logout` work with a session** as well as with an app's token: they answered with an error. Signing out there ends this browser's session only.
+
+### Fixed (22 Dec): updating the database
+- **The conversion of sign-in codes and accepted terms can run again after it stopped halfway** (`php artisan migrate`), and so can undoing it: nothing is lost and nothing is there twice.
+
+### Added (22 Dec): old sign-in codes are deleted
+- **`user-management:prune-codes`** (daily at 03:45): the records of sign-in codes, with their email or mobile, IP address and device, go after `sign_in_code_keep_days` days (*Modules > Settings*, 180 by default, 0: never).
+
+### Added (22 Dec): a new version cuts nothing off
+- Combining two accounts and deleting accounts are finished first.
+
+### Added (22 Dec): History tab
+- **Records open with a History tab** for super-admins and the organisation's admins. After the update, run the module's seeder once: it adds the tab to the tables.
+
+### Changed (22 Dec): 0 = the system (team rule)
+- **`created_by` / `updated_by` are a user's id, `0` for the system (a seeder, a job, a visitor not signed in), and empty only when our code forgot to say who**, so a mistake can be found (foundation `Support\Author`). Migration `2026_12_22_000009_user_management_authors_zero_is_system`: the columns are nullable with no default and no foreign key to users, and the rows that were empty, which meant the system, become 0.
+
+### Security (22 Dec)
+- **The older sign-in step no longer tells whose email a mobile belongs to** (`auth/identify`): the password is offered only for an email typed by the person, as in the sign-in API; with a mobile they sign in with the code.
+- **No full-rights token for the admin pages any more** (`LoginHelper`): signing in on the website made a token called `web-app` with every right, which user-interface printed in every page. The pages use the session now. A person's old token and its stored copy (`sanctum_plain_token`, `sanctum_token_created_at`) end at their next website sign-in or sign-out, and `user-management:prune-tokens` ends everyone's (also with `token_idle_days` 0). App and website tokens stay. `LoginHelper::get_sanctum_token()` is deprecated and answers null, for an older user-interface.
+- **Signing out on the website ends that browser only** (`LoginHelper::process_logout()`): it ended every app and website token too, and "remember me" in other browsers. A new password, deleting the account and merging still sign out everywhere.
+- **The older sign-in steps have the sign-in API's limit per network** (`auth/identify`, `auth/otp/send`, `auth/otp/resend`; setting `app_sign_in_per_ip_hourly`, 60 an hour, a counter of its own): one visitor could try any number of different emails or mobiles. Not with reCAPTCHA on, as in the API. The code is shared: `Support\HourlyLimit`. The two verify-email limits (6 a minute) have names, so each counts on its own.
+- **Security events in the activity log** and one info line in the Laravel log (`Support\SecurityActivity`): password set, changed, reset, or stopped because the email was proved; email or mobile changed; account status changed; accounts merged; deletion asked for, stopped, done; role given or taken; role or permission made, changed, deleted. Only ids, uids, field names and the status. Needs the foundation with `Activity\ActivityLog`.
+
+### Changed (22 Dec): the box when deleting an account
+- **It says *I understand my account will be deleted after 30 days.*** (the setting `account_deletion_days`), instead of agreeing to the Terms again; *Keep my account* still asks for the Terms. The form is built when it is opened (`Support\DeleteAccountForm`); the seeder removes its saved copies. The request is the same (`accept_terms`).
+
+### Added (22 Dec): Your data & account
+- **Settings → *Your data & account*** replaces *Delete account*, with two parts: *Download my data* and *Delete account*. `?tab=delete` still opens it.
+- **People can download their own data** (`Support\DataDownload`; `POST auth/me/data/code`, then `POST auth/me/data` with the code, for this page, the website and the app): one JSON file, the same as `person:export` makes. Only ever the signed-in person's. The code goes to their own confirmed email, else their mobile (never an address from the request); with neither, they are asked to confirm one first. 3 files an hour; a wrong code doesn't count. The activity log says *Downloaded their data*, not what was in it. Test: `DownloadMyDataTest`.
+- **Codes that work for one thing only** (`OtpService::forDataDownload()`, a meta `bound_to` of the code): the code for the download can't sign in, and a sign-in code can't download. It has its own email, *Download my data code* (`auth.data_code`, editable in Notifications).
+- **The account itself is in a person's data** (`UserManagementSeeder`: the `users` definition says whose record it is). Before, the export had everything but the name, email, mobile and settings.
+- After the update run `php artisan user-management:seed` (the new form `account-data-code`, and the line above).
+
+### Fixed (22 Dec): a sign-in code that couldn't be sent
+- **A failed sign-in email is written in the log again** (`SignInCodeEmail::send()`): the line had a wrong class name, so the failure itself failed.
+
+### Added (22 Dec)
+- **`GET auth/options` says how many days a deleted account waits** (`deletion_days`, from the setting `account_deletion_days`), so a website's policy pages follow the setting.
+- **Every agreement to the Terms is kept, not only the last** (migration `2026_12_22_000002_create_user_terms_agreements_table`, `Models\TermsAgreement`): `Terms::record()` adds a row (version, when) each time; the metas `terms_version` / `terms_accepted_at` still say the latest. Existing agreements are copied from the metas. Registered as an entity (part of the person's data, nobody edits one). Test: `TermsAcceptanceTest`.
+- **Sign-in tokens not used for 90 days end** (`user-management:prune-tokens`, daily at 03:40 through the scheduler): the app's and the website's API tokens; one never used counts from when it was made. Setting `token_idle_days` (Modules > Settings; 0: never). Signing in again makes a new one. Test: `IdleTokensTest`.
+
+### Changed (22 Dec): fixed metas become columns (team rule)
+- **How a sign-in code went out is kept in columns** (migration `2026_12_22_000001_otp_attempt_metas_to_columns`): `request_ip`, `user_agent`, `delivery_status`, `delivery_status_updated_at` and `provider_message_id` move from `otp_attempt_metas` to `otp_attempts` (every code has them). `otp_attempt_metas` stays for anything added later. Existing codes are converted; `down()` puts them back as metas.
+- **The user's definition lists every key in `user_metas`** (`UserManagementSeeder`): 35 instead of 16, with the time preferences, saved gender, theme, profile picture, confirmations, terms, admin-pages token and account changes, each with its type (a wrong type is noted in the log). Run `user-management:seed` to update it.
+
+### Added (21 Dec)
+- **`email_from_google`** in the signed-in person's data (`auth/me` and every sign-in answer; `AccountMerge::emailFromGoogle()`): the email is the one Google signs them in by. It can't be changed here (refused already), so apps show no *Change* for it.
+- **Gender in Settings, optional** (`Support\SavedGender`, user meta `gender`): kept here or from a form's *Save my gender to my profile* tick box, filled in on forms, and theirs to change or remove. Wiped with the account. Needs foundation 2.7.
+
+### Changed (21 Dec)
+- **Plainer help under Email and Mobile in Settings** (form schema `user-profile`): where to change the email, and what verifying the mobile is for. After updating, run `php artisan user-management:seed`.
+
 ### Fixed (review, 21 Dec)
 - **Needs user-interface 2.11** (`composer.json`): this module writes the new 36-character uids into its form schemas, and an older one's columns hold 26.
 - **"Check it's you" can't be passed with a mobile just added** (`AccountMerge::recheckVia()`): adding an email or mobile, or verifying one saved earlier, first sends a code to a verified sign-in detail the account has, as replacing one does (`confirm_current`, `code_sent`). Before, someone holding only a session or an app token could add their own mobile, sign in with it, and use it to approve changing the email.

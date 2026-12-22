@@ -3,15 +3,20 @@
 namespace Iquesters\UserManagement\Traits;
 
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Iquesters\Foundation\System\Traits\HasMetas;
+use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Models\UserMeta;
+use Iquesters\UserManagement\Support\SecurityActivity;
 use Laravel\Sanctum\HasApiTokens;
 use Spatie\Permission\Traits\HasRoles;
 use Iquesters\Foundation\Support\Uid;
 
 trait HasUserManagement
 {
+    use HasMetas;
+    use Loggable;
+
     use HasApiTokens, HasRoles;
 
     /** Serialize every Eloquent password writer with Python login/refresh.
@@ -45,11 +50,17 @@ trait HasUserManagement
                 if ($connection->getSchemaBuilder()->hasTable('sessions')) {
                     $connection->table('sessions')->where('user_id', $this->getKey())->delete();
                 }
-                Log::info('account_security.password_credentials_revoked', ['user_id' => $this->getKey()]);
+                static::logInfo('account_security.password_credentials_revoked', ['user_id' => $this->getKey()]);
             }
 
             return $saved;
         });
+    }
+
+    /** Password, email, mobile and status changes are recorded (Support\SecurityActivity). */
+    public static function bootHasUserManagement(): void
+    {
+        static::updated(fn ($user) => SecurityActivity::accountChanged($user));
     }
 
     /**
@@ -66,27 +77,18 @@ trait HasUserManagement
     }
 
     /**
-     * User meta rows (user_metas). A User model that already defines
-     * meta()/getMeta()/setMeta() keeps its own versions.
+     * User meta rows (user_metas), read and saved with foundation's HasMetas. A User model
+     * that already defines meta()/getMeta()/setMeta() keeps its own versions.
      */
     public function meta(): HasMany
     {
         return $this->hasMany(UserMeta::class, 'ref_parent');
     }
 
-    public function getMeta(string $key, $default = null)
+    /** The same, under the name every other record has. */
+    public function metas(): HasMany
     {
-        $meta = $this->meta()->where('meta_key', $key)->first();
-
-        return $meta ? $meta->meta_value : $default;
-    }
-
-    public function setMeta(string $key, $value)
-    {
-        return $this->meta()->updateOrCreate(
-            ['meta_key' => $key],
-            ['meta_value' => $value]
-        );
+        return $this->meta();
     }
 
     /**
