@@ -6,14 +6,15 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Iquesters\Foundation\Activity\ActivityLog;
 use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\AccountLifecycle;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\Support\UserModel;
+use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Models\UserMeta;
 
 /**
@@ -35,6 +36,8 @@ use Iquesters\UserManagement\Models\UserMeta;
  */
 class AccountDeletion
 {
+    use Loggable;
+
     /** users.status of a wiped account. */
     public const STATUS_DELETED = 'deleted';
 
@@ -100,8 +103,9 @@ class AccountDeletion
         $deleteAfter = self::deleteAfter($user);
         if ($first) {
             AccountEmails::send(AccountEmails::SCHEDULED, $user, $deleteAfter);
+            ActivityLog::record('user-management.account_deletion_asked', $user, userId: (int) $user->getKey());
         }
-        Log::info('Account deletion requested', ['user_id' => $user->getKey(), 'delete_after' => $deleteAfter->toIso8601String()]);
+        static::logInfo('Account deletion requested', ['user_id' => $user->getKey(), 'delete_after' => $deleteAfter->toIso8601String()]);
 
         return $deleteAfter;
     }
@@ -114,7 +118,8 @@ class AccountDeletion
         }
         $user->forceFill(['deletion_requested_at' => null])->save();
         AccountEmails::send(AccountEmails::CANCELLED, $user);
-        Log::info('Account deletion cancelled', ['user_id' => $user->getKey()]);
+        ActivityLog::record('user-management.account_deletion_stopped', $user, userId: (int) $user->getKey());
+        static::logInfo('Account deletion cancelled', ['user_id' => $user->getKey()]);
 
         return true;
     }
@@ -155,7 +160,7 @@ class AccountDeletion
         }
         // "Remember me" cookies stop working.
         $user->forceFill(['remember_token' => Str::random(60)])->save();
-        // The website's stored token for its own API calls (LoginHelper) goes with the tokens.
+        // The stored copy of the admin pages' token of older versions (LoginHelper) goes with the tokens.
         UserMeta::query()->where('ref_parent', $user->getKey())->where('meta_key', 'sanctum_plain_token')->delete();
     }
 
@@ -188,7 +193,7 @@ class AccountDeletion
             try {
                 if ($blockers = self::blockers($user)) {
                     $result['waiting'][$id] = $blockers;
-                    Log::warning('Account deletion waits: something is unsettled', ['user_id' => $id, 'blockers' => $blockers]);
+                    static::logWarning('Account deletion waits: something is unsettled', ['user_id' => $id, 'blockers' => $blockers]);
 
                     continue;
                 }
@@ -197,7 +202,7 @@ class AccountDeletion
                 }
             } catch (\Throwable $e) {
                 $result['failed'][$id] = $e->getMessage();
-                Log::error('Account deletion failed; the others carry on', ['user_id' => $id, 'error' => $e->getMessage()]);
+                static::logError('Account deletion failed; the others carry on', ['user_id' => $id, 'error' => $e->getMessage()]);
             }
         }
 
@@ -215,7 +220,7 @@ class AccountDeletion
         $lastEmail = AccountEmails::valuesFor($user);
         $picture = UserMeta::query()->where('ref_parent', $user->getKey())->where('meta_key', 'profile_picture')->value('meta_value');
 
-        $erased = DB::transaction(function () use ($user, $onlyIfDue) {
+        $erased = SecurityActivity::quietly(fn () => DB::transaction(function () use ($user, $onlyIfDue) {
             $id = (int) $user->getKey();
             if ($onlyIfDue && ! self::due()->whereKey($id)->lockForUpdate()->exists()) {
                 return false;
@@ -253,9 +258,9 @@ class AccountDeletion
             UserMeta::create(['ref_parent' => $id, 'meta_key' => 'account_deleted_at', 'meta_value' => now()->toIso8601String(), 'status' => 'active']);
 
             return true;
-        });
+        }));
         if (! $erased) {
-            Log::info('Account deletion skipped: no longer waiting to be deleted', ['user_id' => $user->getKey()]);
+            static::logInfo('Account deletion skipped: no longer waiting to be deleted', ['user_id' => $user->getKey()]);
 
             return false;
         }
@@ -264,11 +269,12 @@ class AccountDeletion
             try {
                 Storage::disk('public')->delete('media/'.$picture);
             } catch (\Throwable $e) {
-                Log::warning('The deleted account\'s picture was not removed: '.$e->getMessage());
+                static::logWarning('The deleted account\'s picture was not removed: '.$e->getMessage());
             }
         }
         AccountEmails::deliver(AccountEmails::DELETED, $email, $lastEmail, null);
-        Log::info('Account deleted', ['user_id' => $user->getKey()]);
+        ActivityLog::record('user-management.account_deleted', $user);
+        static::logInfo('Account deleted', ['user_id' => $user->getKey()]);
 
         return true;
     }

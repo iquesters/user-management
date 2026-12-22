@@ -2,6 +2,7 @@
 
 namespace Iquesters\UserManagement\Support;
 
+use Iquesters\Foundation\Support\Author;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rules\Password;
@@ -143,8 +144,8 @@ class AuthFormSchema
                 'schema' => $schema,
                 'extra_info' => $existing->extra_info ?? null,
                 'status' => 'active',
-                'created_by' => $existing->created_by ?? null,
-                'updated_by' => null,
+                'created_by' => $existing->created_by ?? Author::SYSTEM,
+                'updated_by' => Author::SYSTEM,
                 'created_at' => $existing->created_at ?? now(),
                 'updated_at' => now(),
             ]

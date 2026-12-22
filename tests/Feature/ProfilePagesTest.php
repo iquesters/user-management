@@ -6,6 +6,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
+use Iquesters\Foundation\Support\PersonGender;
 use Iquesters\UserManagement\Database\Seeders\UserManagementSeeder;
 use Iquesters\UserManagement\Models\UserMeta;
 use Iquesters\UserManagement\Support\SetupState;
@@ -102,6 +103,27 @@ class ProfilePagesTest extends TestCase
         // A name given at sign-up (typed, or from Google): theirs from the start.
         $given = \Iquesters\UserManagement\Helpers\RegistrationHelper::register_user('Sourav Das', 'email', 'sourav@iquesters.test');
         $this->assertSame('Sourav Das', $real($given));
+    }
+
+    public function test_the_gender_saved_in_settings_or_from_a_form_is_filled_in_on_forms(): void
+    {
+        $user = $this->makeUser('user', ['name' => 'Asha Roy']);
+        \Iquesters\UserManagement\Support\Terms::record($user);
+        $offered = ['male', 'female', 'other'];
+        $this->assertSame(['ask_gender' => true], PersonGender::values($user, $offered));
+
+        // From a form, the box ticked; then changed and removed in Settings.
+        PersonGender::saveFrom($user, ['gender' => 'male', 'save_gender' => true]);
+        $this->assertSame(['gender' => 'male'], PersonGender::values($user, $offered));
+        $this->assertSame([], array_intersect_key(PersonGender::values($this->makeUser('user'), $offered), ['gender' => 1]), 'theirs only');
+        $this->actingAs($user)->patchJson('/profile/update', ['name' => 'Asha Roy', 'gender' => 'female'])->assertOk();
+        $this->assertSame('female', PersonGender::real($user));
+        $this->patchJson('/profile/update', ['name' => 'Asha Roy'])->assertOk();
+        $this->assertSame('female', PersonGender::real($user), 'left alone when not sent');
+        $this->patchJson('/profile/update', ['name' => 'Asha Roy', 'gender' => 'x'])->assertStatus(422)->assertJsonValidationErrors('gender');
+        $this->patchJson('/profile/update', ['name' => 'Asha Roy', 'gender' => 'none'])->assertOk();
+        $this->assertNull(PersonGender::real($user));
+        $this->assertDatabaseMissing('user_metas', ['ref_parent' => $user->id, 'meta_key' => 'gender']);
     }
 
     public function test_the_mobile_saved_in_settings_is_theirs_and_prefilled(): void

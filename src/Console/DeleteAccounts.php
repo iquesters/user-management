@@ -2,6 +2,7 @@
 
 namespace Iquesters\UserManagement\Console;
 
+use Iquesters\Foundation\Support\Deploying;
 use Illuminate\Console\Command;
 use Iquesters\UserManagement\Support\AccountDeletion;
 
@@ -25,7 +26,7 @@ class DeleteAccounts extends Command
     public function handle(): int
     {
         $dryRun = (bool) $this->option('dry-run');
-        $result = AccountDeletion::deleteDue($dryRun);
+        $result = Deploying::work('accounts being deleted', fn () => AccountDeletion::deleteDue($dryRun));
 
         foreach ($result['waiting'] as $userId => $blockers) {
             $this->warn("User {$userId} waits: ".implode(' ', $blockers));

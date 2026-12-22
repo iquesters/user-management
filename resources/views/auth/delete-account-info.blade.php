@@ -13,8 +13,8 @@
     <h2 class="h6 fw-semibold mt-3">How</h2>
     <ol class="small">
         <li>Sign in with the email address or mobile number of your account.</li>
-        <li>Open <strong>Settings</strong> (in the app: <strong>Profile</strong>) and choose <strong>Delete account</strong>.</li>
-        <li>Tick the box and confirm.</li>
+        <li>Open <strong>Settings</strong> (in the app: <strong>Profile</strong>) and open <strong>Your data &amp; account</strong>.</li>
+        <li>Under <strong>Delete account</strong>, tick the box and press <strong>Delete account</strong>.</li>
     </ol>
 
     <h2 class="h6 fw-semibold mt-3">What happens</h2>

@@ -2,11 +2,13 @@
 
 namespace Iquesters\UserManagement\Http\Controllers\Utils;
 
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Iquesters\Foundation\System\Traits\Loggable;
 
 class MediaUtil
 {
+    use Loggable;
+
     const DEFAULT_FILE_UPLOAD_OPTIONS = [];
 
     public static function getMediaType($file_url)
@@ -27,7 +29,7 @@ class MediaUtil
 
     public static function getFile($filename)
     {
-        Log::info('filename='.$filename);
+        static::logDebug('filename='.$filename);
         $contents = null;
         // Check if the file exists
         if (Storage::disk('media')->exists($filename)) {

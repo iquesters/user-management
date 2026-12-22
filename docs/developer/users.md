@@ -71,7 +71,9 @@ Constraints:
 - Prevent deletion rules violations (for example last super admin)
 
 ### 4.7 Logout
-- Invalidate session/token based on auth design
+- Ends that browser's session only: apps and other browsers stay signed in
+- A new password, asking to delete the account and merging end every session and token
+  (`AccountDeletion::signOutEverywhere()`); an app user signs out one device in its Devices list
 - Ensure protected routes require re-authentication
 
 ## 5. Authorization and Security
@@ -87,6 +89,18 @@ Constraints:
 - Avoid N+1 queries when returning role/status metadata
 
 ## 7. Audit and Observability
+`Support\SecurityActivity` writes these to the activity log (foundation `Activity\ActivityLog`,
+actions `user-management.*`) and one info line in the Laravel log, with ids, uids, field names and
+an account's status only:
+
+- password set, changed, reset, or stopped because the email was proved
+- email or mobile changed; account status changed (any save through the user model)
+- accounts merged; account deletion asked for, stopped, done
+- role given to or taken from a person (Users screen, older user pages, the first super-admin)
+- role or permission made, changed, deleted
+
+Not recorded: the default role at sign-up, and roles other modules give through Spatie.
+
 Capture events for:
 - User create/update/delete
 - Login success/failure

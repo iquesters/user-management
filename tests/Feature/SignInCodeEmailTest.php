@@ -31,4 +31,32 @@ class SignInCodeEmailTest extends TestCase
         $this->assertStringContainsString('for the next <strong>'.SignInCodeEmail::minutes().' minutes</strong>', $html);
         $this->assertSame('new.person@example.test', $email->getTo()[0]->getAddress());
     }
+
+    public function test_the_code_goes_out_with_the_request_and_never_waits_in_a_queue(): void
+    {
+        // The app's queue is the database one, with no worker running: the code still goes out.
+        config(['queue.default' => 'database']);
+        SignInCodeEmail::send('new.person@example.test', '482913');
+        $this->assertCount(0, app('mailer')->getSymfonyTransport()->messages());
+
+        $this->app->terminate(); // the page has answered
+        $this->assertCount(1, app('mailer')->getSymfonyTransport()->messages());
+    }
+
+    public function test_a_code_that_cannot_be_sent_is_logged_and_stops_nothing(): void
+    {
+        app(\Illuminate\Contracts\Bus\Dispatcher::class)->withoutDispatchingAfterResponses();
+        config(['mail.default' => 'no-such-mailer']);
+        $lines = [];
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Log\Events\MessageLogged::class, function ($line) use (&$lines) {
+            $lines[] = $line->level.': '.$line->message;
+        });
+
+        SignInCodeEmail::send('new.person@example.test', '482913');
+
+        $errors = implode("\n", array_filter($lines, fn ($l) => str_starts_with($l, 'error:')));
+        $this->assertStringContainsString('Sign-in code email not sent', $errors);
+        $this->assertStringNotContainsString('482913', $errors);
+        $this->assertStringNotContainsString('new.person@', $errors);
+    }
 }

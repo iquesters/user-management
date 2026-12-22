@@ -2,15 +2,17 @@
 
 namespace Iquesters\UserManagement\Support;
 
+use Iquesters\Foundation\Support\Deploying;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Iquesters\Foundation\Activity\ActivityLog;
 use Iquesters\Foundation\Support\AccountLifecycle;
-use Iquesters\Foundation\Support\ConfSecret;
 use Iquesters\Foundation\Support\UserModel;
+use Iquesters\Foundation\System\Traits\Loggable;
+use Iquesters\UserManagement\Helpers\LoginHelper;
 use Iquesters\UserManagement\Models\UserMeta;
 use Iquesters\UserManagement\Services\IdentifierResolverService;
 use Iquesters\UserManagement\Services\OtpService;
@@ -33,6 +35,8 @@ use Iquesters\UserManagement\Services\SignIn\SignInService;
  */
 class AccountMerge
 {
+    use Loggable;
+
     /**
      * A mobile typed without its country code, when the setting default_dial_code is
      * empty: taken as Indian (as AccountPhone). With the setting, the setting's code.
@@ -86,7 +90,7 @@ class AccountMerge
             return $verified ? 'That is already this account\'s, and verified.' : null;
         }
         // Google signs in by the email: a Google account's email changes in Google, not here.
-        if ($type === 'email' && $user->email && self::googleId($user)) {
+        if ($type === 'email' && self::emailFromGoogle($user)) {
             return 'Your email comes from your Google account, so it can\'t be changed here.';
         }
 
@@ -212,7 +216,9 @@ class AccountMerge
             $already = $other !== null;
             self::setIdentifier($user, $type, $value);
             Cache::forget($key);
-            Log::info($already ? 'Sign-in detail verified' : 'Sign-in detail added or changed', ['user_id' => $user->getKey(), 'type' => $type]);
+            if ($already) { // Changed: SecurityActivity says so.
+                static::logInfo('Sign-in detail verified', ['user_id' => $user->getKey(), 'type' => $type]);
+            }
             // Replaced: the other devices are signed out, and the person is told (at the old email).
             if (! $already && $old !== '' && ! self::isSame($type, $old, $value)) {
                 self::signOutOthers($user, $keep['token_id'] ?? null, $keep['session_id'] ?? null);
@@ -335,7 +341,9 @@ class AccountMerge
         $otherOldEmail = trim((string) $other->email);
         $otherValues = AccountEmails::valuesFor($other);
 
-        $notes = DB::transaction(function () use ($keep, $other, $offer) {
+        // The two accounts' changes are one entry in the activity log.
+        $rolesBefore = SecurityActivity::roleIds($keep);
+        $notes = SecurityActivity::quietly(fn () => Deploying::work('accounts being merged', fn () => DB::transaction(function () use ($keep, $other, $offer) {
             $notes = AccountLifecycle::move((int) $other->getKey(), (int) $keep->getKey());
 
             // The platform's roles: both accounts' (the stronger kept).
@@ -375,11 +383,15 @@ class AccountMerge
             }
 
             return $notes;
-        });
+        })));
 
         Cache::forget(self::cacheKey($token));
+        ActivityLog::record('user-management.accounts_merged', $keep, [
+            'other_account' => (string) ($other->uid ?? $other->getKey()),
+            'role_ids_added' => array_values(array_diff(SecurityActivity::roleIds($keep), $rolesBefore)) ?: null,
+        ]);
         self::tellCombined($keep->fresh(), $other, $keepOldEmail, $otherOldEmail, $otherValues);
-        Log::info('Accounts merged', ['kept' => $keep->getKey(), 'other' => $other->getKey(), 'notes' => count($notes)]);
+        static::logInfo('Accounts merged', ['kept' => $keep->getKey(), 'other' => $other->getKey(), 'notes' => count($notes)]);
 
         return $notes;
     }
@@ -400,21 +412,8 @@ class AccountMerge
     public static function signOutOthers(Model $user, ?int $keepTokenId, ?string $keepSessionId): void
     {
         $keepTokens = array_filter([$keepTokenId]);
-        $meta = UserMeta::query()->where('ref_parent', $user->getKey())->where('meta_key', 'sanctum_plain_token');
-        if ($keepSessionId !== null) {
-            // The website's own token for its API calls (LoginHelper, stored encrypted) belongs
-            // to the session kept.
-            try {
-                $plain = (string) ConfSecret::decrypt((clone $meta)->value('meta_value'));
-            } catch (\Throwable) {
-                $plain = ''; // Can't be read (e.g. APP_KEY rotated): as if there were none.
-            }
-            if (str_contains($plain, '|')) {
-                $keepTokens[] = (int) strstr($plain, '|', true);
-            }
-        } else {
-            $meta->delete();
-        }
+        // The admin pages' token of older versions goes too: the session kept doesn't need it.
+        UserMeta::query()->where('ref_parent', $user->getKey())->whereIn('meta_key', LoginHelper::WEB_TOKEN_METAS)->delete();
         if (method_exists($user, 'tokens')) {
             $user->tokens()->when($keepTokens, fn ($q) => $q->whereNotIn('id', $keepTokens))->delete();
         }
@@ -506,6 +505,12 @@ class AccountMerge
         }
         $user->forceFill(['phone' => $value, 'phone_verified_at' => now()])->save();
         PhoneConfirmation::confirm($user);
+    }
+
+    /** Their email is the one Google signs them in by: it changes in Google, not here. */
+    public static function emailFromGoogle(Model $user): bool
+    {
+        return ! empty($user->email) && self::googleId($user) !== null;
     }
 
     private static function googleId(Model $user): ?string

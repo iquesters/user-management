@@ -2,12 +2,13 @@
 
 namespace Iquesters\UserManagement\Database\Seeders;
 
+use Iquesters\Foundation\Support\Author;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Iquesters\Foundation\Database\Seeders\BaseSeeder;
 use Iquesters\Foundation\Http\Middleware\EnsureAdmin;
 use Iquesters\Foundation\Models\Module;
+use Iquesters\Foundation\System\Traits\Loggable;
 use Spatie\Permission\Models\Role;
 use Iquesters\Foundation\Support\Uid;
 
@@ -21,6 +22,8 @@ use Iquesters\Foundation\Support\Uid;
  */
 class UserManagementSeeder extends BaseSeeder
 {
+    use Loggable;
+
     /**
      * Module basic information
      */
@@ -49,6 +52,7 @@ class UserManagementSeeder extends BaseSeeder
                     'description' => 'Datatable schema for users',
                     'schema' => [
                         'entity' => 'users',
+                        'history' => true,
                         // List page Create button: opens user-details in create mode.
                         'create' => ['form' => 'user-details', 'label' => 'Create user'],
                         // The split view's list rows use the user card; the
@@ -105,6 +109,7 @@ class UserManagementSeeder extends BaseSeeder
                     'description' => 'Datatable schema for roles',
                     'schema' => [
                         'entity' => 'roles',
+                        'history' => true,
                         'create' => ['form' => 'role-details', 'label' => 'Create role'],
                         'dt-options' => [
                             'columns' => [
@@ -195,6 +200,8 @@ class UserManagementSeeder extends BaseSeeder
     protected array $entities = [
         'users' => [
             'fields' => [],
+            // The account itself is part of the person's data (Download my data, person:export).
+            'person' => 'id',
             'meta_fields' => [
                 'google_id' => [
                     'meta_key' => 'google_id',
@@ -309,6 +316,140 @@ class UserManagementSeeder extends BaseSeeder
                     'required' => false,
                     'nullable' => true,
                 ],
+                // Every key the modules write (time preferences, saved gender, confirmations, terms, account changes).
+                'display_timezone' => [
+                    'meta_key' => 'display_timezone',
+                    'type' => 'string',
+                    'label' => 'Time zone (chosen)',
+                    'required' => false,
+                    'nullable' => true,
+                ],
+                'display_date_format' => [
+                    'meta_key' => 'display_date_format',
+                    'type' => 'string',
+                    'label' => 'Date format (chosen)',
+                    'required' => false,
+                    'nullable' => true,
+                ],
+                'display_clock' => [
+                    'meta_key' => 'display_clock',
+                    'type' => 'string',
+                    'label' => 'Clock (chosen)',
+                    'required' => false,
+                    'nullable' => true,
+                ],
+                'detected_timezone' => [
+                    'meta_key' => 'detected_timezone',
+                    'type' => 'string',
+                    'label' => 'Time zone (of the device)',
+                    'required' => false,
+                    'display' => false,
+                ],
+                'detected_date_format' => [
+                    'meta_key' => 'detected_date_format',
+                    'type' => 'string',
+                    'label' => 'Date format (of the device)',
+                    'required' => false,
+                    'display' => false,
+                ],
+                'detected_clock' => [
+                    'meta_key' => 'detected_clock',
+                    'type' => 'string',
+                    'label' => 'Clock (of the device)',
+                    'required' => false,
+                    'display' => false,
+                ],
+                'gender' => [
+                    'meta_key' => 'gender',
+                    'type' => 'string',
+                    'label' => 'Gender',
+                    'required' => false,
+                    'nullable' => true,
+                ],
+                'theme' => [
+                    'meta_key' => 'theme',
+                    'type' => 'string',
+                    'label' => 'Theme',
+                    'required' => false,
+                    'nullable' => true,
+                ],
+                'profile_picture' => [
+                    'meta_key' => 'profile_picture',
+                    'type' => 'string',
+                    'label' => 'Profile picture',
+                    'required' => false,
+                    'nullable' => true,
+                ],
+                'profile_picture_path' => [
+                    'meta_key' => 'profile_picture_path',
+                    'type' => 'string',
+                    'label' => 'Profile picture file',
+                    'required' => false,
+                    'display' => false,
+                ],
+                'name_confirmed' => [
+                    'meta_key' => 'name_confirmed',
+                    'type' => 'boolean',
+                    'label' => 'Name confirmed',
+                    'required' => false,
+                    'display' => false,
+                ],
+                'phone_confirmed' => [
+                    'meta_key' => 'phone_confirmed',
+                    'type' => 'boolean',
+                    'label' => 'Mobile confirmed',
+                    'required' => false,
+                    'display' => false,
+                ],
+                'password_generated' => [
+                    'meta_key' => 'password_generated',
+                    'type' => 'boolean',
+                    'label' => 'Password made by the app',
+                    'required' => false,
+                    'display' => false,
+                ],
+                'terms_version' => [
+                    'meta_key' => 'terms_version',
+                    'type' => 'string',
+                    'label' => 'Terms version agreed',
+                    'required' => false,
+                    'display' => false,
+                ],
+                'terms_accepted_at' => [
+                    'meta_key' => 'terms_accepted_at',
+                    'type' => 'timestamp',
+                    'label' => 'Terms agreed at',
+                    'required' => false,
+                    'display' => false,
+                ],
+                'sanctum_plain_token' => [
+                    'meta_key' => 'sanctum_plain_token',
+                    'type' => 'string',
+                    'label' => 'Admin pages token (encrypted)',
+                    'required' => false,
+                    'display' => false,
+                ],
+                'sanctum_token_created_at' => [
+                    'meta_key' => 'sanctum_token_created_at',
+                    'type' => 'timestamp',
+                    'label' => 'Admin pages token made at',
+                    'required' => false,
+                    'display' => false,
+                ],
+                'merged_into' => [
+                    'meta_key' => 'merged_into',
+                    'type' => 'string',
+                    'label' => 'Combined into account',
+                    'required' => false,
+                    'display' => false,
+                ],
+                'account_deleted_at' => [
+                    'meta_key' => 'account_deleted_at',
+                    'type' => 'timestamp',
+                    'label' => 'Account deleted at',
+                    'required' => false,
+                    'display' => false,
+                ],
             ],
             'metas' => [],
         ],
@@ -316,6 +457,13 @@ class UserManagementSeeder extends BaseSeeder
             'fields' => [],
             'meta_fields' => [],
             'metas' => [],
+        ],
+        // Every agreement to the Terms: part of the person's data; nobody edits one.
+        'user_terms_agreements' => [
+            'table_name' => 'user_terms_agreements',
+            'fields' => [],
+            'person' => 'user_id',
+            'api_writes' => false,
         ],
         'permissions' => [
             'fields' => [],
@@ -366,7 +514,7 @@ class UserManagementSeeder extends BaseSeeder
             $this->userAccountReady = true;
         } catch (\Throwable $e) {
             // The rest of the module works without it: log and keep seeding.
-            Log::warning('User account business entity not seeded: '.$e->getMessage());
+            static::logWarning('User account business entity not seeded: '.$e->getMessage());
         }
     }
 
@@ -392,6 +540,7 @@ class UserManagementSeeder extends BaseSeeder
         DB::table('form_schemas')->updateOrInsert(
             ['slug' => 'login-with-password'],
             [
+                ...Author::system(),
                 'uid' => $existing->uid ?? Uid::make(),
                 'name' => 'Login',
                 'description' => 'Classic email/password login form',
@@ -461,8 +610,8 @@ class UserManagementSeeder extends BaseSeeder
                 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                 'extra_info' => $existing->extra_info ?? null,
                 'status' => 'active',
-                'created_by' => $existing->created_by ?? null,
-                'updated_by' => null,
+                'created_by' => $existing->created_by ?? Author::SYSTEM,
+                'updated_by' => Author::SYSTEM,
                 'created_at' => $existing->created_at ?? now(),
                 'updated_at' => now(),
             ]
@@ -982,13 +1131,15 @@ class UserManagementSeeder extends BaseSeeder
                         ['value' => 'unknown', 'label' => 'Unknown'],
                     ],
                 ],
-                ['id' => 'email', 'label' => 'Email', 'type' => 'email', 'readonly' => true, 'helperText' => 'To add or change it, use Sign-in details: a code is sent to it first.', 'verify' => 'self'],
+                ['id' => 'email', 'label' => 'Email', 'type' => 'email', 'readonly' => true, 'helperText' => 'Add or change it in Sign-in details. An email from Google can\'t be changed.', 'verify' => 'self'],
                 ['id' => 'email_status', 'label' => 'Email verification', 'type' => 'text', 'display' => 'badge', 'showIn' => ['view']],
                 // Mobile: the country code and the number, as on every other form. Saving it makes it
                 // theirs (forms prefill it); a new number is verified once they sign in with it by code.
                 ['id' => 'phone_code', 'label' => 'Country code', 'type' => 'select', 'default' => '+91', 'options' => \Iquesters\Foundation\Support\Phone::options()],
                 // The country code in the box; Verify (a code by WhatsApp), then a green tick.
-                ['id' => 'phone', 'label' => 'Mobile', 'type' => 'tel', 'maxLength' => 20, 'placeholder' => 'e.g. 98000 00000', 'autocomplete' => 'tel-national', 'codeField' => 'phone_code', 'verify' => 'self', 'helperText' => 'Forms (events, membership, donations) fill it in for you. You can also sign in with it: a code is sent to this number.'],
+                ['id' => 'phone', 'label' => 'Mobile', 'type' => 'tel', 'maxLength' => 20, 'placeholder' => 'e.g. 98000 00000', 'autocomplete' => 'tel-national', 'codeField' => 'phone_code', 'verify' => 'self', 'helperText' => 'Once it\'s verified, you can sign in with a code sent to this number. We also fill it in on forms for you.'],
+                // Kept only when they want it (also from a form's "Save my gender to my profile").
+                ['id' => 'gender', 'label' => 'Gender (optional)', 'type' => 'select', 'default' => \Iquesters\UserManagement\Support\SavedGender::NONE, 'options' => array_map(fn ($v, $l) => ['value' => $v, 'label' => $l], array_keys(\Iquesters\UserManagement\Support\SavedGender::choices()), \Iquesters\UserManagement\Support\SavedGender::choices()), 'helperText' => 'We fill it in on forms for you.'],
                 [
                     'id' => 'theme',
                     'label' => 'Theme',
@@ -1153,6 +1304,14 @@ class UserManagementSeeder extends BaseSeeder
         ]);
         $this->upsertFormSchema('account-contact-verify', 'Confirm email or mobile', 'The code sent to the new email address or mobile number', $contactCommon + [
             'endpoint' => '/settings/contact/verify',
+            'submitButtonLabel' => 'Confirm',
+            'fields' => [
+                ['id' => 'code', 'label' => 'Code', 'type' => 'text', 'required' => true, 'autocomplete' => 'one-time-code', 'inputmode' => 'numeric', 'maxLength' => 12, 'placeholder' => '6-digit code'],
+            ],
+        ]);
+        // Settings → Your data & account: the code before "Download my data" (js/profile-settings.js saves the file).
+        $this->upsertFormSchema('account-data-code', 'Download my data: the code', 'The code sent to the person\'s own email or mobile before their data is downloaded', $contactCommon + [
+            'endpoint' => '/api/user-management/v1/auth/me/data',
             'submitButtonLabel' => 'Confirm',
             'fields' => [
                 ['id' => 'code', 'label' => 'Code', 'type' => 'text', 'required' => true, 'autocomplete' => 'one-time-code', 'inputmode' => 'numeric', 'maxLength' => 12, 'placeholder' => '6-digit code'],
@@ -1485,8 +1644,8 @@ class UserManagementSeeder extends BaseSeeder
                 'schema' => json_encode($schema, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
                 'extra_info' => $existing->extra_info ?? null,
                 'status' => 'active',
-                'created_by' => $existing->created_by ?? null,
-                'updated_by' => null,
+                'created_by' => $existing->created_by ?? Author::SYSTEM,
+                'updated_by' => Author::SYSTEM,
                 'created_at' => $existing->created_at ?? now(),
                 'updated_at' => now(),
             ]

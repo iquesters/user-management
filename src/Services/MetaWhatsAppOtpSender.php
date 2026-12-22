@@ -3,14 +3,16 @@
 namespace Iquesters\UserManagement\Services;
 
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Contracts\WhatsAppOtpSender;
 
 class MetaWhatsAppOtpSender implements WhatsAppOtpSender
 {
+    use Loggable;
+
     public function __construct(
         protected PhoneNumberService $phoneNumberService
     ) {}
@@ -27,7 +29,7 @@ class MetaWhatsAppOtpSender implements WhatsAppOtpSender
         $normalizedPhone = ltrim($this->phoneNumberService->normalize($phone), '+');
 
         if ($phoneNumberId === '' || $accessToken === '' || $templateName === '') {
-            Log::error('Meta WhatsApp OTP sender is missing required configuration.', [
+            static::logError('Meta WhatsApp OTP sender is missing required configuration.', [
                 'auth_method' => 'whatsapp_otp',
                 'operation' => 'send_otp',
                 'provider' => 'meta',
@@ -76,7 +78,7 @@ class MetaWhatsAppOtpSender implements WhatsAppOtpSender
             ],
         ];
 
-        Log::info('Dispatching WhatsApp OTP through Meta Cloud API.', [
+        static::logDebug('Dispatching WhatsApp OTP through Meta Cloud API.', [
             'auth_method' => 'whatsapp_otp',
             'operation' => 'send_otp',
             'provider' => 'meta',
@@ -93,7 +95,7 @@ class MetaWhatsAppOtpSender implements WhatsAppOtpSender
             ->post($endpoint, $payload);
 
         if ($response->failed()) {
-            Log::error('Meta WhatsApp OTP send failed.', [
+            static::logError('Meta WhatsApp OTP send failed.', [
                 'auth_method' => 'whatsapp_otp',
                 'operation' => 'send_otp',
                 'provider' => 'meta',
@@ -110,7 +112,7 @@ class MetaWhatsAppOtpSender implements WhatsAppOtpSender
             ?? data_get($responseData, 'message_id')
             ?? ('meta-wa-'.Str::uuid()->toString());
 
-        Log::info('Meta WhatsApp OTP send succeeded.', [
+        static::logDebug('Meta WhatsApp OTP send succeeded.', [
             'auth_method' => 'whatsapp_otp',
             'operation' => 'send_otp',
             'provider' => 'meta',

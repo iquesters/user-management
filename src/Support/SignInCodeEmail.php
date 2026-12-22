@@ -5,6 +5,7 @@ namespace Iquesters\UserManagement\Support;
 use Illuminate\Support\Facades\Mail;
 use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\Foundation\System\Traits\Loggable;
 
 /**
  * The email with a sign-in code. With iquesters/notifications installed it is
@@ -14,10 +15,15 @@ use Iquesters\Foundation\Support\ConfProvider;
  */
 class SignInCodeEmail
 {
+    use Loggable;
+
     public const TYPE = 'auth.sign_in_code';
 
     /** The code that confirms an email added to an account (a form's Verify, Sign-in details). */
     public const VERIFY_TYPE = 'auth.verify_code';
+
+    /** The code that lets someone download their data (Settings). */
+    public const DATA_TYPE = 'auth.data_code';
 
     private const TYPES = 'Iquesters\Notifications\Support\NotificationTypes';
 
@@ -63,6 +69,20 @@ class SignInCodeEmail
                 'body' => "Hi there,\n\nHere's your code to confirm this email address for your **{{app}}** account:\n\n## {{code}}\n\nEnter it where you asked for it (the form you're filling in, or Sign-in details). It works for the next **{{minutes}} minutes** and only once.\n\n**Didn't ask for this?** Simply ignore this email: nothing changes without this code.\n\nThe {{app}} team",
             ]],
         ]);
+        app(self::TYPES)->register(self::DATA_TYPE, [
+            'label' => 'Download my data code',
+            'description' => 'The code someone types to download their own data (Settings). Always sent; the code itself is never kept in Sent messages.',
+            'module' => 'user-management',
+            'platform' => true,
+            'required' => true,
+            'secret' => ['code'],
+            'variables' => ['code' => 'The code', 'minutes' => 'How long it is valid (minutes)', 'app' => 'The app\'s name'],
+            'sample' => ['code' => '482913', 'minutes' => '10', 'app' => 'TTV Alumni'],
+            'defaults' => ['email' => [
+                'subject' => '{{code}} is your code to download your {{app}} data',
+                'body' => "Hi there,\n\nHere's your code to download your data from **{{app}}**:\n\n## {{code}}\n\nEnter it in Settings, where you asked for it. It works for the next **{{minutes}} minutes** and only once.\n\n**Didn't ask for this?** Don't share this code with anyone. Someone may be using your account: check your signed-in devices.\n\nThe {{app}} team",
+            ]],
+        ]);
     }
 
     /**
@@ -71,13 +91,13 @@ class SignInCodeEmail
      * seconds with Gmail). A failure is logged (and in Sent messages); the person
      * presses Resend.
      */
-    public static function send(string $email, string $code, ?int $userId = null, bool $verify = false): void
+    public static function send(string $email, string $code, ?int $userId = null, string $purpose = 'sign_in'): void
     {
-        dispatch(function () use ($email, $code, $userId, $verify) {
+        dispatch(function () use ($email, $code, $userId, $purpose) {
             try {
-                self::sendNow($email, $code, $userId, $verify);
+                self::sendNow($email, $code, $userId, $purpose);
             } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::error('Sign-in code email not sent: '.$e->getMessage());
+                static::logError('Sign-in code email not sent: '.$e->getMessage());
             }
         })->afterResponse();
     }
@@ -85,20 +105,27 @@ class SignInCodeEmail
     /**
      * Send the code now and wait for the mail server.
      *
+     * @param  string  $purpose  'sign_in', 'verify' or 'data_download' (OtpService)
+     *
      * @throws \Throwable when it can't be sent
      */
-    public static function sendNow(string $email, string $code, ?int $userId = null, bool $verify = false): void
+    public static function sendNow(string $email, string $code, ?int $userId = null, string $purpose = 'sign_in'): void
     {
         $values = ['code' => $code, 'minutes' => (string) self::minutes(), 'app' => self::appName()];
 
         if (self::viaNotifications()) {
-            (self::SENDER)::sendNow($verify ? self::VERIFY_TYPE : self::TYPE, null, ['email' => $email, 'user_id' => $userId], $values);
+            $type = ['verify' => self::VERIFY_TYPE, 'data_download' => self::DATA_TYPE][$purpose] ?? self::TYPE;
+            (self::SENDER)::sendNow($type, null, ['email' => $email, 'user_id' => $userId], $values);
 
             return;
         }
 
-        $subject = $verify ? $code.' is your code to confirm your email for '.$values['app'] : $code.' is your '.$values['app'].' sign-in code';
-        Mail::html(view('usermanagement::emails.sign-in-code', $values + ['logoUrl' => self::appLogoUrl(), 'subject' => $subject, 'verify' => $verify])->render(), function ($message) use ($email, $subject, $values) {
+        $subject = $code.match ($purpose) {
+            'verify' => ' is your code to confirm your email for '.$values['app'],
+            'data_download' => ' is your code to download your '.$values['app'].' data',
+            default => ' is your '.$values['app'].' sign-in code',
+        };
+        Mail::html(view('usermanagement::emails.sign-in-code', $values + ['logoUrl' => self::appLogoUrl(), 'subject' => $subject, 'purpose' => $purpose])->render(), function ($message) use ($email, $subject, $values) {
             $message->to($email)->subject($subject)->from(config('mail.from.address'), $values['app']);
         });
     }

@@ -2,12 +2,14 @@
 
 namespace Iquesters\UserManagement\Services;
 
-use Illuminate\Support\Facades\Log;
+use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Contracts\OtpSender;
 use Iquesters\UserManagement\Support\SignInCodeEmail;
 
 class EmailOtpSender implements OtpSender
 {
+    use Loggable;
+
     /**
      * @return array<string, mixed>
      */
@@ -15,7 +17,7 @@ class EmailOtpSender implements OtpSender
     {
         $resolver = app(IdentifierResolverService::class);
 
-        Log::info('Dispatching email OTP message.', [
+        static::logDebug('Dispatching email OTP message.', [
             'auth_method' => 'email_otp',
             'operation' => 'send_otp',
             'masked_identifier' => $resolver->maskIdentifier('email', $identifier),
@@ -25,10 +27,10 @@ class EmailOtpSender implements OtpSender
 
         try {
             // The app's "Sign-in code" email (notifications template when installed, else built in).
-            // A code confirming an email added to an account says so (OtpService::forVerifying()).
-            SignInCodeEmail::send($identifier, $otp, isset($context['user_id']) ? (int) $context['user_id'] : null, ($context['purpose'] ?? null) === 'verify');
+            // A code confirming an email, or for downloading one's data, says so (OtpService::forVerifying(), forDataDownload()).
+            SignInCodeEmail::send($identifier, $otp, isset($context['user_id']) ? (int) $context['user_id'] : null, (string) ($context['purpose'] ?? 'sign_in'));
         } catch (\Throwable $throwable) {
-            Log::error('Email OTP delivery failed.', [
+            static::logError('Email OTP delivery failed.', [
                 'auth_method' => 'email_otp',
                 'operation' => 'send_otp',
                 'masked_identifier' => $resolver->maskIdentifier('email', $identifier),
@@ -40,7 +42,7 @@ class EmailOtpSender implements OtpSender
             throw $throwable;
         }
 
-        Log::info('Email OTP delivery dispatched successfully.', [
+        static::logDebug('Email OTP delivery dispatched successfully.', [
             'auth_method' => 'email_otp',
             'operation' => 'send_otp',
             'masked_identifier' => $resolver->maskIdentifier('email', $identifier),

@@ -41,6 +41,11 @@ class AppSignInApiTest extends TestCase
             ->assertJsonPath('response_schema.data.status', 'new')
             ->assertJsonPath('response_schema.data.delivery_channel', 'email')
             ->assertJsonPath('response_schema.data.terms_required', true);
+        // How the code went out: columns of the attempt, not metas.
+        $attempt = OtpAttempt::query()->where('identifier_value', 'pritam@example.test')->sole();
+        $this->assertSame(['127.0.0.1', 'sent', 'Symfony'], [$attempt->request_ip, $attempt->delivery_status, $attempt->user_agent]);
+        $this->assertNotNull($attempt->delivery_status_updated_at);
+        $this->assertSame(0, $attempt->metas()->count());
         $code = $this->knownCode('pritam@example.test');
 
         // The agreement is needed for a new account.
@@ -283,7 +288,7 @@ class AppSignInApiTest extends TestCase
         $ids = array_column($this->withToken($token)->getJson(self::API.'/settings')->assertOk()
             ->assertJsonPath('response_schema.data.values.email', $email)
             ->json('response_schema.data.form.fields'), 'id');
-        $this->assertSame(['name', 'email', 'phone_code', 'phone', 'section_time', 'timezone', 'date_format', 'clock'], $ids);
+        $this->assertSame(['name', 'email', 'phone_code', 'phone', 'gender', 'section_time', 'timezone', 'date_format', 'clock'], $ids);
 
         $this->withToken($token)->patchJson(self::API.'/me', ['name' => 'Asha Roy', 'phone_code' => '+91', 'phone' => '12'])
             ->assertStatus(422)->assertJsonValidationErrors('phone', 'response_schema.errors');
@@ -294,6 +299,17 @@ class AppSignInApiTest extends TestCase
             ->assertJsonPath('response_schema.data.values.phone', '98000 00001')
             ->assertJsonPath('response_schema.data.values.timezone', 'Asia/Kolkata')
             ->assertJsonPath('response_schema.data.values.clock', '24');
+
+        // Gender: none until they save one; the name step alone leaves it; "Not saved" removes it.
+        $gender = fn () => $this->withToken($token)->getJson(self::API.'/settings')->json('response_schema.data.values.gender');
+        $this->assertSame('none', $gender());
+        $this->withToken($token)->patchJson(self::API.'/me', ['name' => 'Asha Roy', 'gender' => 'female'])->assertOk();
+        $this->withToken($token)->patchJson(self::API.'/me', ['name' => 'Asha Roy'])->assertOk();
+        $this->assertSame('female', $gender());
+        $this->withToken($token)->patchJson(self::API.'/me', ['name' => 'Asha Roy', 'gender' => 'x'])
+            ->assertStatus(422)->assertJsonValidationErrors('gender', 'response_schema.errors');
+        $this->withToken($token)->patchJson(self::API.'/me', ['name' => 'Asha Roy', 'gender' => 'none'])->assertOk();
+        $this->assertSame('none', $gender());
 
         // Someone else's number is refused.
         \Iquesters\Foundation\Support\UserModel::query()->create(['name' => 'Other', 'email' => 'other@example.test', 'phone' => '+919800000002', 'password' => 'x']);
@@ -311,6 +327,14 @@ class AppSignInApiTest extends TestCase
     public function test_google_sign_in_is_refused_while_google_is_switched_off(): void
     {
         $this->postJson(self::API.'/google', ['id_token' => 'x', 'device_name' => 'Phone'])->assertStatus(404);
+    }
+
+    public function test_the_sign_in_options_say_how_long_a_deleted_account_waits(): void
+    {
+        $this->getJson(self::API.'/options')->assertOk()->assertJsonPath('response_schema.data.deletion_days', 30);
+
+        \Iquesters\Foundation\Support\ConfProvider::from(\Iquesters\Foundation\Enums\Module::USER_MGMT)->update(['account_deletion_days' => 45]);
+        $this->getJson(self::API.'/options')->assertJsonPath('response_schema.data.deletion_days', 45);
     }
 
     public function test_the_sign_in_options_say_google_is_off_and_give_no_client_id(): void

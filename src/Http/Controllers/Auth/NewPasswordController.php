@@ -17,6 +17,7 @@ use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\UserManagement\Rules\RecaptchaRule;
 use Iquesters\UserManagement\Support\AuthFormSchema;
+use Iquesters\UserManagement\Support\SecurityActivity;
 
 class NewPasswordController extends Controller
 {
@@ -53,10 +54,10 @@ class NewPasswordController extends Controller
         $status = Password::reset(
             $request->only('email', 'password', 'password_confirmation', 'token'),
             function ($user) use ($request) {
-                $user->forceFill([
+                SecurityActivity::resetting(fn () => $user->forceFill([
                     'password' => Hash::make($request->password),
                     'remember_token' => Str::random(60),
-                ])->save();
+                ])->save());
 
                 event(new PasswordReset($user));
             }

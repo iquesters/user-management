@@ -3,13 +3,13 @@
 namespace Iquesters\UserManagement\Tests\Feature;
 
 use Illuminate\Contracts\Bus\Dispatcher;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\AccountLifecycle;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\UserManagement\Contracts\WhatsAppOtpSender;
 use Iquesters\UserManagement\Database\Seeders\UserManagementSeeder;
-use Iquesters\UserManagement\Helpers\LoginHelper;
 use Iquesters\UserManagement\Models\OtpAttempt;
 use Iquesters\UserManagement\Models\UserMeta;
 use Iquesters\UserManagement\Support\AccountMerge;
@@ -90,6 +90,24 @@ class AccountMergeTest extends TestCase
         // Its own again: refused before any code is sent.
         $this->withToken($token)->postJson(self::API.'/me/contact/code', ['identifier' => 'asha@example.test'])
             ->assertStatus(422)->assertJsonValidationErrors('identifier', 'response_schema.errors');
+    }
+
+    public function test_an_email_google_signs_in_by_is_said_to_be_googles_and_cant_be_changed(): void
+    {
+        $google = $this->makeUser('user', ['name' => 'Mitra Sen', 'email' => 'mitra@example.test', 'email_verified_at' => now()]);
+        $google->setMeta('google_id', 'g-77');
+        $token = $google->createToken('app:x#Phone', ['app'])->plainTextToken;
+
+        $this->withToken($token)->getJson(self::API.'/me')->assertOk()->assertJsonPath('response_schema.data.user.email_from_google', true);
+        $this->withToken($token)->postJson(self::API.'/me/contact/code', ['identifier' => 'other@example.test'])
+            ->assertStatus(422)->assertJsonValidationErrors('identifier', 'response_schema.errors');
+
+        // Not Google's: it can be changed. (Forgotten after making the person: that asks who is signed in.)
+        $own = $this->makeUser('user', ['name' => 'Asha Roy', 'email' => 'asha@example.test', 'email_verified_at' => now()]);
+        $token = $own->createToken('app:x#Phone', ['app'])->plainTextToken;
+        $this->app['auth']->forgetGuards();
+        $this->withToken($token)->getJson(self::API.'/me')->assertOk()
+            ->assertJsonPath('response_schema.data.user.email_from_google', false);
     }
 
     public function test_another_accounts_email_is_combined_into_this_one_after_the_code_and_the_box(): void
@@ -361,16 +379,20 @@ class AccountMergeTest extends TestCase
         $this->assertSame('new@example.test', $user->fresh()->email);
     }
 
-    public function test_a_change_on_the_website_keeps_its_own_token(): void
+    public function test_a_change_on_the_website_keeps_only_its_own_session(): void
     {
+        config(['session.driver' => 'database']);
         $user = $this->makeUser('user', ['name' => 'Asha Roy', 'email' => 'asha@example.test']);
-        LoginHelper::process_login($user);
+        $user->createToken('web-app'); // the admin pages' token of older versions: they use the session now
         $user->createToken('app:y#Tablet', ['app']);
+        foreach (['this-session', 'another-browser'] as $id) {
+            DB::table('sessions')->insert(['id' => $id, 'user_id' => $user->id, 'payload' => '', 'last_activity' => time()]);
+        }
 
         AccountMerge::signOutOthers($user, null, 'this-session');
 
-        $this->assertSame(['web-app'], $user->tokens()->pluck('name')->all());
-        $this->assertNotNull(LoginHelper::get_sanctum_token($user));
+        $this->assertSame([], $user->tokens()->pluck('name')->all());
+        $this->assertSame(['this-session'], DB::table('sessions')->where('user_id', $user->id)->pluck('id')->all());
     }
 
     public function test_an_older_app_gets_the_second_step_under_the_code_box(): void

@@ -6,11 +6,11 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\View\View;
 use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Helpers\BaseAuthHelper;
 use Iquesters\UserManagement\Helpers\LoginHelper;
 use Iquesters\UserManagement\Helpers\RegistrationHelper;
@@ -25,6 +25,7 @@ use Iquesters\UserManagement\Services\RegistrationFieldService;
 use Iquesters\UserManagement\Services\SignIn\SignInOutcome;
 use Iquesters\UserManagement\Services\SignIn\SignInService;
 use Iquesters\UserManagement\Support\AuthFormSchema;
+use Iquesters\UserManagement\Support\HourlyLimit;
 
 /**
  * The website's sign-in page (show, country) and its older step routes.
@@ -39,6 +40,8 @@ use Iquesters\UserManagement\Support\AuthFormSchema;
  */
 class UnifiedAuthController extends Controller
 {
+    use Loggable;
+
     protected const FLOW_SCOPE = 'unified_auth';
 
     public function __construct(
@@ -78,7 +81,7 @@ class UnifiedAuthController extends Controller
         $countryCode = BaseAuthHelper::getDetectedCountryCode();
         $dialCode = $this->identifierResolverService->getDialCodeForCountry($countryCode);
 
-        Log::info('Resolved default country metadata for unified auth.', [
+        static::logDebug('Resolved default country metadata for unified auth.', [
             'auth_method' => 'unified_auth',
             'operation' => 'detect_country',
             'country_code' => $countryCode,
@@ -101,6 +104,10 @@ class UnifiedAuthController extends Controller
             ], 404);
         }
 
+        if ($refused = $this->networkLimit($request)) {
+            return $refused;
+        }
+
         $resolved = $this->signIn->resolve(
             $request->string('identifier')->toString(),
             $request->input('country_dial_code')
@@ -109,7 +116,9 @@ class UnifiedAuthController extends Controller
         $user = $resolved['user'];
         $availableLoginMethods = ['otp'];
 
-        if ($user?->email) {
+        // Only when they typed the email themselves: a mobile's answer never says whose email it is.
+        $passwordEmail = $user && $resolved['identifier_type'] === 'email' && ! empty($user->password) ? $user->email : null;
+        if ($passwordEmail) {
             $availableLoginMethods[] = 'password';
         }
 
@@ -120,7 +129,7 @@ class UnifiedAuthController extends Controller
             'delivery_channel' => $resolved['delivery_channel'],
             'status' => $user ? 'existing' : 'new',
             'user_id' => $user?->id,
-            'password_login_email' => $user?->email,
+            'password_login_email' => $passwordEmail,
             // Agreed to the Terms / Privacy policy on this step: recorded once they're signed in or created.
             'accepted_terms' => $request->boolean('accept_terms'),
             'identified_at' => now()->toDateTimeString(),
@@ -128,7 +137,7 @@ class UnifiedAuthController extends Controller
 
         $flowToken = $this->authFlowStateService->createFlow($request, self::FLOW_SCOPE, $sessionState);
 
-        Log::info('Stored unified auth identification state.', [
+        static::logDebug('Stored unified auth identification state.', [
             'auth_method' => 'unified_auth',
             'operation' => 'identify',
             'identifier_type' => $sessionState['identifier_type'],
@@ -172,6 +181,9 @@ class UnifiedAuthController extends Controller
         if ($state instanceof JsonResponse) {
             return $state;
         }
+        if ($refused = $this->networkLimit($request)) {
+            return $refused;
+        }
 
         $response = $this->signIn->sendCode(
             $state['identifier_type'], $state['identifier'], $state['delivery_channel'],
@@ -200,6 +212,9 @@ class UnifiedAuthController extends Controller
 
         if ($state instanceof JsonResponse) {
             return $state;
+        }
+        if ($refused = $this->networkLimit($request)) {
+            return $refused;
         }
 
         $response = $this->signIn->sendCode(
@@ -259,7 +274,7 @@ class UnifiedAuthController extends Controller
             $state
         );
 
-        Log::info('Unified auth registration identifier verified.', [
+        static::logDebug('Unified auth registration identifier verified.', [
             'auth_method' => 'unified_auth',
             'operation' => 'verify_otp',
             'identifier_type' => $state['identifier_type'],
@@ -339,7 +354,7 @@ class UnifiedAuthController extends Controller
         $user = $outcome->user;
 
         if (! LoginHelper::process_login($user)) {
-            Log::error('Unified auth sign-in could not start a session.', [
+            static::logError('Unified auth sign-in could not start a session.', [
                 'auth_method' => 'unified_auth',
                 'operation' => $operation,
                 'masked_identifier' => $state['masked_identifier'] ?? null,
@@ -357,7 +372,7 @@ class UnifiedAuthController extends Controller
         $request->session()->regenerate();
         $this->authFlowStateService->forgetFlowState($request, self::FLOW_SCOPE, $request->string('flow_token')->toString());
 
-        Log::info('Unified auth sign-in completed.', [
+        static::logInfo('Unified auth sign-in completed.', [
             'auth_method' => 'unified_auth',
             'operation' => $operation,
             'masked_identifier' => $state['masked_identifier'] ?? null,
@@ -389,6 +404,20 @@ class UnifiedAuthController extends Controller
     protected function afterSignIn(Request $request): string
     {
         return (string) $request->session()->pull('url.intended', route(ConfProvider::from(Module::USER_MGMT)->default_auth_route ?? 'dashboard'));
+    }
+
+    /**
+     * The sign-in API's limit on identify and code requests from one network, with a counter of
+     * its own. Not with reCAPTCHA on: the first step (identify) passed it.
+     */
+    protected function networkLimit(Request $request): ?JsonResponse
+    {
+        if (ConfProvider::from(Module::USER_MGMT)->recaptcha->enabled ?? false) {
+            return null;
+        }
+        $refusal = HourlyLimit::networkRefusal($request, 'auth-older-ip');
+
+        return $refusal ? response()->json(['success' => false, 'message' => $refusal], 429) : null;
     }
 
     protected function isUnifiedFlowEnabled(): bool

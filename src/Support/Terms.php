@@ -6,6 +6,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Facades\Route;
 use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\UserManagement\Models\TermsAgreement;
 use Iquesters\UserManagement\Models\UserMeta;
 
 /**
@@ -84,6 +85,8 @@ class Terms
 
     public static function record(Authenticatable $user): void
     {
+        // Every agreement is kept (user_terms_agreements); the metas say the latest.
+        TermsAgreement::query()->create(['user_id' => $user->getAuthIdentifier(), 'version' => self::version(), 'accepted_at' => now()]);
         foreach ([self::META_VERSION => self::version(), self::META_ACCEPTED_AT => now()->toIso8601String()] as $key => $value) {
             UserMeta::query()->updateOrCreate(
                 ['ref_parent' => $user->getAuthIdentifier(), 'meta_key' => $key],

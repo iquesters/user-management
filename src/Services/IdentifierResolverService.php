@@ -27,7 +27,7 @@ class IdentifierResolverService
         $deliveryChannel = $identifierType === 'email' ? 'email' : 'whatsapp';
         $user = $this->findUserByIdentifier($identifierType, $normalizedIdentifier);
 
-        static::logInfo('Resolved auth identifier.', [
+        static::logDebug('Resolved auth identifier.', [
             'auth_method' => 'unified_auth',
             'operation' => 'resolve_identifier',
             'identifier_type' => $identifierType,

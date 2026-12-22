@@ -60,12 +60,13 @@ class AuthenticatedSessionController extends Controller
      */
     public function destroy(Request $request): RedirectResponse|JsonResponse
     {
-        // Revoke Sanctum tokens
+        // This browser only: the apps and other browsers stay signed in.
         if (Auth::check()) {
             LoginHelper::process_logout(Auth::user());
         }
 
-        Auth::guard('web')->logout();
+        // Not logout(): it would also end "remember me" in the person's other browsers.
+        Auth::guard('web')->logoutCurrentDevice();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 

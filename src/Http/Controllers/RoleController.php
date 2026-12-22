@@ -4,13 +4,16 @@ namespace Iquesters\UserManagement\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
+use Iquesters\Foundation\System\Traits\Loggable;
+use Iquesters\UserManagement\Support\SecurityActivity;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 
 class RoleController extends Controller
 {
+    use Loggable;
+
     /**
      * Display a listing of the resource.
      */
@@ -37,7 +40,7 @@ class RoleController extends Controller
     public function store(Request $request)
     {
         try {
-            Log::info('Role creation request received', [
+            static::logDebug('Role creation request received', [
                 'user_id' => auth()?->id(),
                 'ip' => request()->ip(),
             ]);
@@ -46,23 +49,17 @@ class RoleController extends Controller
                 'permissions' => ['nullable', 'array'],
             ]);
 
-            Log::info('Creating new role', [
-                'name' => $request->name,
-                'permissions' => $request->permissions ?? [],
-                'user_id' => auth()?->id(),
-                'ip' => request()->ip(),
-            ]);
-
             $role = Role::create(['name' => $request->name, 'guard_name' => 'web']);
 
             if ($request->has('permissions')) {
                 $role->syncPermissions($request->permissions);
             }
+            SecurityActivity::record('role_created', $role, ['permission_ids' => $role->permissions()->get()->modelKeys()]);
 
             return redirect()->route('roles.index')
                 ->with('success', 'Role created successfully');
         } catch (\Exception $e) {
-            Log::error('Error creating role', [
+            static::logError('Error creating role', [
                 'error' => $e->getMessage(),
                 'user_id' => auth()?->id(),
                 'ip' => request()->ip(),
@@ -114,15 +111,17 @@ class RoleController extends Controller
                 'permissions' => ['required', 'array'],
             ]);
 
+            $before = $role->permissions()->get()->modelKeys();
             $role->update(['name' => $request->name]);
             if ($request->has('permissions')) {
                 $role->syncPermissions($request->permissions);
             }
+            SecurityActivity::roleChanged($role, $before);
 
             return redirect()->route('roles.index')
                 ->with('success', 'Role updated successfully');
         } catch (\Exception $e) {
-            Log::error('Error updating role', [
+            static::logError('Error updating role', [
                 'role_id' => $role->id,
                 'error' => $e->getMessage(),
                 'user_id' => auth()?->id(),
@@ -146,11 +145,12 @@ class RoleController extends Controller
             }
 
             $role->delete();
+            SecurityActivity::record('role_deleted', $role);
 
             return redirect()->route('roles.index')
                 ->with('success', 'Role deleted successfully');
         } catch (\Exception $e) {
-            Log::error('Error deleting role', [
+            static::logError('Error deleting role', [
                 'role_id' => $role->id,
                 'error' => $e->getMessage(),
                 'user_id' => auth()?->id(),

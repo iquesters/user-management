@@ -49,14 +49,14 @@ class MediaController extends Controller
     {
         // generate a unique name for the file
         $fileName = time().'_'.$file->getClientOriginalName();
-        static::logInfo('fileName='.$fileName);
+        static::logDebug('fileName='.$fileName);
 
         // Store the file in the 'media' directory
         $media_url = basename(MediaUtil::storeFile($file));
-        static::logInfo('media_url='.$media_url);
+        static::logDebug('media_url='.$media_url);
         $filePath = $file->getRealPath();
         $media_type = MediaUtil::getMediaType($filePath);
-        static::logInfo('media_type='.$media_type);
+        static::logDebug('media_type='.$media_type);
 
         $media_ctx = ContextController::get_context_model();
 
@@ -94,7 +94,7 @@ class MediaController extends Controller
     public function upload(Request $request)
     {
         try {
-            static::logInfo('Uploading media...');
+            static::logDebug('Uploading media...');
             // get the file
             $files = $request->file('media');
 
@@ -124,7 +124,7 @@ class MediaController extends Controller
                     ['ref_parent' => Auth::user()->id, 'meta_key' => 'profile_picture_path'],
                     ['meta_value' => 'storage/media/', 'status' => 'active']
                 );
-                static::logInfo('medias='.$medias);
+                static::logDebug('medias='.$medias);
 
                 if (isset($medias)) {
                     return redirect()->back()->with('success', 'Profile picture updated.');
@@ -151,7 +151,7 @@ class MediaController extends Controller
     //             abort(500);
     //         }
     //     } catch (\Exception $e) {
-    //         Log::error($e);
+    //         static::logError($e);
     //         // Handle other exceptions
     //         abort(500);
     //     }

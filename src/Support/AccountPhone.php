@@ -39,7 +39,7 @@ class AccountPhone
             return;
         }
 
-        $phone = app(IdentifierResolverService::class)->normalizePhone((string) Phone::format($code ?: '+91', $number));
+        $phone = app(IdentifierResolverService::class)->normalizePhone((string) Phone::format($code ?: Phone::defaultCode(), $number));
         $taken = $user::query()->where('phone', $phone)->whereKeyNot($user->getKey())->exists();
         if ($taken) {
             throw ValidationException::withMessages(['phone' => 'This mobile number is linked to another account. If it\'s yours too, add it in Sign-in details: we send it a code, then you can merge the two accounts.']);

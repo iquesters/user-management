@@ -4,8 +4,9 @@ namespace Iquesters\UserManagement\Support;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Iquesters\Foundation\Activity\ActivityLog;
+use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Models\UserMeta;
 
 /**
@@ -15,6 +16,8 @@ use Iquesters\UserManagement\Models\UserMeta;
  */
 final class EmailProof
 {
+    use Loggable;
+
     /** Marks the email verified. Call it before the person is signed in: it signs everyone out. */
     public static function proved(Model $user): void
     {
@@ -28,12 +31,13 @@ final class EmailProof
             $values['phone'] = null;
             PhoneConfirmation::forget($user);
         }
-        $user->forceFill($values)->save();
+        SecurityActivity::quietly(fn () => $user->forceFill($values)->save());
         UserMeta::query()->updateOrCreate(['ref_parent' => $user->getKey(), 'meta_key' => 'password_generated'], ['meta_value' => '1', 'status' => 'active']);
         // Their sessions and app tokens.
         AccountDeletion::signOutEverywhere($user);
 
         $user->markEmailAsVerified();
-        Log::info('Email proved for the first time: the password set before and other sign-ins stopped', ['user_id' => $user->getKey()]);
+        ActivityLog::record('user-management.password_stopped', $user, ['changed' => array_keys($values)]);
+        static::logInfo('Email proved for the first time: the password set before and other sign-ins stopped', ['user_id' => $user->getKey()]);
     }
 }

@@ -2,7 +2,6 @@
 
 namespace Iquesters\UserManagement\Services\SignIn;
 
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Validator;
@@ -10,6 +9,7 @@ use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\Support\Phone;
 use Iquesters\Foundation\Support\UserModel;
+use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Helpers\RegistrationHelper;
 use Iquesters\UserManagement\Services\IdentifierResolverService;
 use Iquesters\UserManagement\Services\OtpService;
@@ -32,6 +32,8 @@ use Iquesters\UserManagement\Support\Terms;
  */
 class SignInService
 {
+    use Loggable;
+
     public function __construct(
         private IdentifierResolverService $identifiers,
         private OtpService $otp,
@@ -262,7 +264,7 @@ class SignInService
     {
         RateLimiter::hit(self::REVIEW_CODE_KEY, 3600);
         if ($this->reviewCodeLocked()) {
-            Log::warning('The store review sign-in is closed for an hour: too many wrong codes');
+            static::logWarning('The store review sign-in is closed for an hour: too many wrong codes');
         }
     }
 

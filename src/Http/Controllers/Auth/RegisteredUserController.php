@@ -66,7 +66,7 @@ class RegisteredUserController extends Controller
 
         $validated = $request->validate($rules);
 
-        $this->logDebug("Registration validation passed | email={$validated['email']} | has_recaptcha_token=".(isset($validated['recaptcha_token']) ? 'true' : 'false'));
+        $this->logDebug("Registration validation passed | has_recaptcha_token=".(isset($validated['recaptcha_token']) ? 'true' : 'false'));
 
         // Use registration helper
         $user = RegistrationHelper::register_user(
@@ -91,7 +91,7 @@ class RegisteredUserController extends Controller
     public function store(Request $request): JsonResponse|RedirectResponse
     {
         try {
-            $this->logInfo('Registration API hit');
+            $this->logDebug('Registration API hit');
 
             // ------------------------------------------------
             // Fetch config values

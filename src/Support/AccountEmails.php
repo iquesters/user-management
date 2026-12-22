@@ -3,9 +3,9 @@
 namespace Iquesters\UserManagement\Support;
 
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Iquesters\Foundation\System\Traits\Loggable;
 
 /**
  * The emails about deleting an account (Support\AccountDeletion) and merging two
@@ -21,6 +21,8 @@ use Illuminate\Support\Str;
  */
 class AccountEmails
 {
+    use Loggable;
+
     public const SCHEDULED = 'account.deletion_scheduled';
 
     public const STILL_SCHEDULED = 'account.deletion_still_scheduled';
@@ -190,7 +192,7 @@ class AccountEmails
             try {
                 self::sendBuiltIn($type, $email, $values);
             } catch (\Throwable $e) {
-                Log::error("Account email {$type} not sent: ".$e->getMessage());
+                static::logError("Account email {$type} not sent: ".$e->getMessage());
             }
         })->afterResponse();
     }
