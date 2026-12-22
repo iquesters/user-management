@@ -6,11 +6,18 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Iquesters\Foundation\Enums\Module;
+use Iquesters\Foundation\Rules\MobileNumber;
 use Iquesters\Foundation\Support\ConfProvider;
+use Iquesters\Foundation\Support\LocalTime;
+use Iquesters\Foundation\Support\PersonName;
+use Iquesters\Foundation\Support\Phone;
 use Iquesters\Foundation\System\Http\ApiResponse;
 use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Helpers\LoginHelper;
@@ -20,13 +27,16 @@ use Iquesters\UserManagement\Services\SignIn\SignInOutcome;
 use Iquesters\UserManagement\Services\SignIn\SignInService;
 use Iquesters\UserManagement\Support\AccountDeletion;
 use Iquesters\UserManagement\Support\AccountMerge;
+use Iquesters\UserManagement\Support\AccountPhone;
 use Iquesters\UserManagement\Support\DataDownload;
 use Iquesters\UserManagement\Support\GoogleAccounts;
 use Iquesters\UserManagement\Support\HourlyLimit;
 use Iquesters\UserManagement\Support\NameConfirmation;
 use Iquesters\UserManagement\Support\SavedGender;
 use Iquesters\UserManagement\Support\Terms;
+use Iquesters\UserManagement\Support\TimePreferences;
 use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
+use Laravel\Sanctum\PersonalAccessToken;
 
 /**
  * Sign-in for the website AND the apps: /api/user-management/v1/auth/… (routes/api.v1.php).
@@ -254,10 +264,10 @@ class AppAuthController extends Controller
     public function settings(Request $request): JsonResponse
     {
         $user = $request->user();
-        $schema = json_decode((string) \Illuminate\Support\Facades\DB::table('form_schemas')->where('slug', 'user-profile')->value('schema'), true) ?: [];
+        $schema = json_decode((string) DB::table('form_schemas')->where('slug', 'user-profile')->value('schema'), true) ?: [];
         $keep = ['name', 'email', 'phone_code', 'phone', 'gender', 'section_time', 'timezone', 'date_format', 'clock'];
         $fields = array_values(array_filter($schema['fields'] ?? [], fn ($f) => in_array($f['id'] ?? null, $keep, true)));
-        [$code, $number] = \Iquesters\Foundation\Support\Phone::split($user->phone);
+        [$code, $number] = Phone::split($user->phone);
 
         return ApiResponse::success([
             'form' => ['fields' => $fields, 'submit_label' => 'Save'],
@@ -267,9 +277,9 @@ class AppAuthController extends Controller
                 'phone_code' => $code,
                 'phone' => $number,
                 'gender' => SavedGender::of($user) ?? SavedGender::NONE,
-                'timezone' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::TIMEZONE) ?? '',
-                'date_format' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::DATE_FORMAT) ?? '',
-                'clock' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::CLOCK) ?? '',
+                'timezone' => $user->getMeta(TimePreferences::TIMEZONE) ?? '',
+                'date_format' => $user->getMeta(TimePreferences::DATE_FORMAT) ?? '',
+                'clock' => $user->getMeta(TimePreferences::CLOCK) ?? '',
             ],
         ], 'Settings.');
     }
@@ -284,10 +294,10 @@ class AppAuthController extends Controller
         $validator = Validator::make($request->all(), [
             'name' => ['required', 'string', 'max:255'],
             'timezone' => ['nullable', 'string', 'timezone:all'],
-            'date_format' => ['nullable', Rule::in(array_keys(\Iquesters\Foundation\Support\LocalTime::DATE_FORMATS))],
+            'date_format' => ['nullable', Rule::in(array_keys(LocalTime::DATE_FORMATS))],
             'clock' => ['nullable', Rule::in(['12', '24'])],
-            'phone_code' => ['nullable', Rule::in(\Iquesters\Foundation\Support\Phone::codes())],
-            'phone' => ['nullable', 'string', 'max:25', new \Iquesters\Foundation\Rules\MobileNumber('phone_code')],
+            'phone_code' => ['nullable', Rule::in(Phone::codes())],
+            'phone' => ['nullable', 'string', 'max:25', new MobileNumber('phone_code')],
             'gender' => ['nullable', Rule::in(array_keys(SavedGender::choices()))],
         ], ['name.required' => 'Please enter your name.']);
         if ($validator->fails()) {
@@ -298,8 +308,8 @@ class AppAuthController extends Controller
         $user = $request->user();
         if ($request->has('phone')) {
             try {
-                \Iquesters\UserManagement\Support\AccountPhone::save($user, $validated['phone_code'] ?? null, $validated['phone'] ?? null);
-            } catch (\Illuminate\Validation\ValidationException $e) {
+                AccountPhone::save($user, $validated['phone_code'] ?? null, $validated['phone'] ?? null);
+            } catch (ValidationException $e) {
                 return ApiResponse::validationError($e->errors(), collect($e->errors())->flatten()->first());
             }
         }
@@ -310,24 +320,38 @@ class AppAuthController extends Controller
         }
         // Only when sent (the name step sends the name alone).
         if ($request->hasAny(['timezone', 'date_format', 'clock'])) {
-            \Iquesters\UserManagement\Support\TimePreferences::save($user, $validated);
+            TimePreferences::save($user, $validated);
         }
 
         return ApiResponse::success(['user' => $this->userData($user->fresh())], $request->has('phone') ? 'Settings saved.' : 'Name saved.');
     }
 
-    /** Sign out of this device (its token is removed). */
+    /** Sign out of this device: an app's token is removed, a website's session ends (this browser only). */
     public function logout(Request $request): JsonResponse
     {
-        $request->user()->currentAccessToken()?->delete();
+        if ($token = $this->ownToken($request)) {
+            $token->delete();
+        } elseif ($request->hasSession()) {
+            Auth::guard('web')->logoutCurrentDevice();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+        }
 
         return ApiResponse::success(null, 'Signed out.');
+    }
+
+    /** The app's token of this request; none with a session (Sanctum's TransientToken has no id). */
+    private function ownToken(Request $request): ?PersonalAccessToken
+    {
+        $token = $request->user()->currentAccessToken();
+
+        return $token instanceof PersonalAccessToken ? $token : null;
     }
 
     /** The devices signed in with the app. */
     public function devices(Request $request): JsonResponse
     {
-        $current = $request->user()->currentAccessToken()?->id;
+        $current = $this->ownToken($request)?->getKey();
         $devices = $request->user()->tokens()
             ->where('name', 'like', 'app:%')
             ->orderByDesc('last_used_at')
@@ -493,9 +517,8 @@ class AppAuthController extends Controller
         if ($refusal = AccountMerge::cannotChange($user, $resolved)) {
             return $this->refused($refusal, 'identifier');
         }
-        $token = $user->currentAccessToken();
         $result = AccountMerge::verify($user, $resolved, $request->string('code')->toString(), $request->ip(), [
-            'token_id' => $token instanceof \Laravel\Sanctum\PersonalAccessToken ? (int) $token->getKey() : null,
+            'token_id' => $this->ownToken($request)?->getKey(),
             'session_id' => $request->hasSession() ? $request->session()->getId() : null,
         ]);
         if ($result['status'] === 'refused') {
@@ -571,7 +594,7 @@ class AppAuthController extends Controller
     {
         $resolved = $this->signIn->resolve($request->string('identifier')->toString(), $request->input('country_dial_code'));
         if (! $this->signIn->isValidIdentifier($resolved)) {
-            throw \Illuminate\Validation\ValidationException::withMessages(['identifier' => 'Enter an email address or a mobile number.']);
+            throw ValidationException::withMessages(['identifier' => 'Enter an email address or a mobile number.']);
         }
 
         return $resolved;
@@ -787,7 +810,7 @@ class AppAuthController extends Controller
             'uid' => $user->uid ?? null,
             'name' => $user->name,
             // The name forms should prefill (null when only guessed from the email or phone).
-            'own_name' => \Iquesters\Foundation\Support\PersonName::real($user),
+            'own_name' => PersonName::real($user),
             'email' => $user->email,
             'email_verified' => ! empty($user->email_verified_at),
             // It can't be changed (Google signs them in by it): no Change button.
@@ -803,9 +826,9 @@ class AppAuthController extends Controller
             'delete_after' => AccountDeletion::deleteAfter($user)?->toIso8601String(),
             // How they chose to see dates and times (Settings); null: the device's own.
             'time' => [
-                'timezone' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::TIMEZONE) ?: null,
-                'date_format' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::DATE_FORMAT) ?: null,
-                'clock' => $user->getMeta(\Iquesters\UserManagement\Support\TimePreferences::CLOCK) ?: null,
+                'timezone' => $user->getMeta(TimePreferences::TIMEZONE) ?: null,
+                'date_format' => $user->getMeta(TimePreferences::DATE_FORMAT) ?: null,
+                'clock' => $user->getMeta(TimePreferences::CLOCK) ?: null,
             ],
         ];
     }

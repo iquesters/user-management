@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+### Fixed (22 Dec): the API with a website session
+- **`GET auth/devices` and `POST auth/logout` work with a session** as well as with an app's token: they answered with an error. Signing out there ends this browser's session only.
+
 ### Fixed (22 Dec): updating the database
 - **The conversion of sign-in codes and accepted terms can run again after it stopped halfway** (`php artisan migrate`): nothing is lost and nothing is there twice.
 

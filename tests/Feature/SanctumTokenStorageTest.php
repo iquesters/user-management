@@ -90,6 +90,14 @@ class SanctumTokenStorageTest extends TestCase
         $this->assertNotSame('Nobody', $user->fresh()->name);
         $this->call_api('PATCH', $me, $cookie, ['X-CSRF-TOKEN' => $csrf], ['name' => 'Asha Roy'])->assertOk();
         $this->assertSame('Asha Roy', $user->fresh()->name);
+
+        // The app's devices are listed for a session too, none of them "this one"; signing out ends the session only.
+        $user->createToken('app:x#Phone', ['app']);
+        $devices = $this->call_api('GET', '/api/user-management/v1/auth/devices', $cookie)->assertOk()->json('response_schema.data.devices');
+        $this->assertSame([['Phone', false]], array_map(fn ($d) => [$d['name'], $d['this_device']], $devices));
+        $this->call_api('POST', '/api/user-management/v1/auth/logout', $cookie, ['X-CSRF-TOKEN' => $csrf])->assertOk();
+        $this->call_api('GET', $me, $cookie)->assertUnauthorized();
+        $this->assertSame(1, $user->tokens()->count());
     }
 
     /** A new request with only the session cookie, as a page's script sends it, with the CSRF check on. */
