@@ -9,7 +9,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 - **`GET auth/devices` and `POST auth/logout` work with a session** as well as with an app's token: they answered with an error. Signing out there ends this browser's session only.
 
 ### Fixed (22 Dec): updating the database
-- **The conversion of sign-in codes and accepted terms can run again after it stopped halfway** (`php artisan migrate`): nothing is lost and nothing is there twice.
+- **The conversion of sign-in codes and accepted terms can run again after it stopped halfway** (`php artisan migrate`), and so can undoing it: nothing is lost and nothing is there twice.
 
 ### Added (22 Dec): old sign-in codes are deleted
 - **`user-management:prune-codes`** (daily at 03:45): the records of sign-in codes, with their email or mobile, IP address and device, go after `sign_in_code_keep_days` days (*Modules > Settings*, 180 by default, 0: never).

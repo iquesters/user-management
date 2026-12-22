@@ -46,6 +46,7 @@ return new class extends Migration
         DB::table('otp_attempt_metas')->whereIn('meta_key', self::KEYS)->delete();
     }
 
+    /** Can run again after it stopped halfway: the new columns and tables go only when the JSON is complete. */
     public function down(): void
     {
         if (! Schema::hasColumn('otp_attempts', 'delivery_status')) {
@@ -62,7 +63,7 @@ return new class extends Migration
                 }
             }
             if ($rows) {
-                DB::table('otp_attempt_metas')->insert($rows);
+                DB::table('otp_attempt_metas')->insertOrIgnore($rows);
             }
         });
         Schema::table('otp_attempts', fn (Blueprint $table) => $table->dropColumn(self::KEYS));

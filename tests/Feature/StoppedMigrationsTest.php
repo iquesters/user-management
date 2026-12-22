@@ -26,6 +26,10 @@ class StoppedMigrationsTest extends TestCase
         $row = DB::table('otp_attempts')->where('id', $code)->first();
         $this->assertSame(['10.0.0.1', 'sent', 1000], [$row->request_ip, $row->delivery_status, strlen($row->user_agent)]);
         $this->assertSame(0, DB::table('otp_attempt_metas')->where('ref_parent', $code)->count());
+
+        $this->stopAndRunAgain($migration, '/alter table `otp_attempts` drop/', 'down');
+        $this->assertSame(3, DB::table('otp_attempt_metas')->where('ref_parent', $code)->count());
+        $migration->up();
     }
 
     public function test_terms_agreements(): void
