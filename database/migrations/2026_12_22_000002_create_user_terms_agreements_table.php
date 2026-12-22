@@ -14,23 +14,24 @@ return new class extends Migration
 {
     public function up(): void
     {
-        if (Schema::hasTable('user_terms_agreements')) {
-            return;
-        }
-        Schema::create('user_terms_agreements', function (Blueprint $table) {
-            $table->id();
-            $table->unsignedBigInteger('user_id');
-            $table->string('version', 64);
-            $table->timestamp('accepted_at')->nullable();
-            $table->timestamps();
+        if (! Schema::hasTable('user_terms_agreements')) {
+            Schema::create('user_terms_agreements', function (Blueprint $table) {
+                $table->id();
+                $table->unsignedBigInteger('user_id');
+                $table->string('version', 64);
+                $table->timestamp('accepted_at')->nullable();
+                $table->timestamps();
 
-            $table->index(['user_id', 'accepted_at']);
-            $table->foreign('user_id')->references('id')->on('users')->cascadeOnDelete();
-        });
+                $table->index(['user_id', 'accepted_at']);
+                $table->foreign('user_id')->references('id')->on('users')->cascadeOnDelete();
+            });
+        }
 
         $now = now();
         $versions = DB::table('user_metas')->where('meta_key', 'terms_version')->whereNotNull('meta_value')->where('meta_value', '!=', '')
-            ->whereIn('ref_parent', DB::table('users')->select('id'))->get(['ref_parent', 'meta_value', 'updated_at']);
+            ->whereIn('ref_parent', DB::table('users')->select('id'))
+            // Again after a stop halfway: only who isn't in it yet.
+            ->whereNotIn('ref_parent', DB::table('user_terms_agreements')->select('user_id'))->get(['ref_parent', 'meta_value', 'updated_at']);
         $times = DB::table('user_metas')->where('meta_key', 'terms_accepted_at')->pluck('meta_value', 'ref_parent');
         foreach ($versions->chunk(500) as $chunk) {
             DB::table('user_terms_agreements')->insert($chunk->map(function ($row) use ($times, $now) {

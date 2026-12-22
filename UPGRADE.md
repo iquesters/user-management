@@ -2,6 +2,8 @@
 
 ## Unreleased (the shared sign-in API)
 
+- Run `php artisan user-management:seed`: the sign-in and account forms (such as
+  `account-data-code`), the History tab and the users' definitions come from it.
 - **Update user-interface together with this version.** The admin pages have no API token any more:
   their scripts use the session. After updating, publish the assets
   (`php artisan vendor:publish --tag=laravel-assets --force`) and run

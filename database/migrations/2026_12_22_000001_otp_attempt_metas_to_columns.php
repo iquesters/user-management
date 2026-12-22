@@ -4,6 +4,7 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Iquesters\Foundation\Database\SchemaHardening;
 
 /**
  * Fixed metas become columns (team rule: a field the module knows is a column): the five keys
@@ -17,10 +18,8 @@ return new class extends Migration
 
     public function up(): void
     {
-        if (Schema::hasColumn('otp_attempts', 'delivery_status')) {
-            return;
-        }
-        Schema::table('otp_attempts', function (Blueprint $table) {
+        // Run again after a stop halfway: the metas not deleted yet are read once more.
+        SchemaHardening::addColumns('otp_attempts', function (Blueprint $table) {
             $table->string('request_ip', 45)->nullable()->after('last_sent_at');
             $table->string('user_agent', 1000)->nullable()->after('request_ip');
             $table->string('delivery_status', 30)->nullable()->after('user_agent');
