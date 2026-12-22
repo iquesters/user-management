@@ -242,6 +242,18 @@ class ProfilePagesTest extends TestCase
         $this->assertGuest();
     }
 
+    public function test_the_delete_box_says_what_happens_with_the_days_set_now(): void
+    {
+        \Iquesters\Foundation\Support\ConfProvider::from(\Iquesters\Foundation\Enums\Module::USER_MGMT)->update(['account_deletion_days' => 45]);
+
+        $form = \Iquesters\UserInterface\Support\LiveForms::find('user-delete-account');
+        $box = collect($form->fields)->firstWhere('id', 'accept_terms');
+        $this->assertSame('I understand my account will be deleted after 45 days.', $box->label);
+        $this->assertTrue($box->required);
+        $this->assertFalse(\Illuminate\Support\Facades\DB::table('form_schemas')->where('slug', 'like', 'user-delete-account%')->exists());
+        $this->assertNull(\Iquesters\UserInterface\Support\LiveForms::find('user-delete-other'));
+    }
+
     public function test_profile_picture_upload_serve_and_remove(): void
     {
         Storage::fake('public');

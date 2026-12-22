@@ -1257,24 +1257,8 @@ class UserManagementSeeder extends BaseSeeder
             'actions' => $submit('Set password'),
         ]);
 
-        // Delete my account (Settings): the Terms box, then a countdown (Support\AccountDeletion),
-        // like Wiimo. Sent as POST + _method=DELETE: the JSON client sends no body with DELETE.
-        $deleteAccount = [
-            'endpoint' => '/profile',
-            'method' => 'POST',
-            'allowCancel' => false,
-            'modes' => ['edit' => ['allowCancel' => false]],
-            'defaultFieldSize' => 12,
-            'submitButtonLabel' => 'Delete account',
-            'actions' => $submit('Delete account', 'danger'),
-            'fields' => [
-                ['id' => '_method', 'type' => 'hidden', 'default' => 'DELETE'],
-                \Iquesters\UserManagement\Support\Terms::field(),
-            ],
-        ];
-        $this->upsertFormSchema('user-delete-account', 'Delete Account', 'Delete the signed-in user\'s account: the Terms box, then a countdown that can be stopped', $deleteAccount);
-        // @deprecated since 2.8: the same form (there is no password or email to type any more); kept for pages that name it.
-        $this->upsertFormSchema('user-delete-account-email', 'Delete Account', 'Same as user-delete-account (deprecated)', $deleteAccount);
+        // The delete form is built when it is opened (Support\DeleteAccountForm): its saved copies go.
+        DB::table('form_schemas')->whereIn('slug', ['user-delete-account', 'user-delete-account-email'])->delete();
 
         // An account waiting to be deleted (/account/keep): the Terms box + "Keep my account".
         $this->upsertFormSchema('account-keep', 'Keep my account', 'Stop an account\'s deletion: the Terms box, then Keep my account', [

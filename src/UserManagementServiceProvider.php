@@ -49,6 +49,9 @@ class UserManagementServiceProvider extends BaseServiceProvider
         // The sign-in code email, as an editable app message when notifications is installed.
         \Iquesters\UserManagement\Support\SignInCodeEmail::register();
 
+        // Delete account: a form built when it is opened.
+        \Iquesters\UserManagement\Support\DeleteAccountForm::register();
+
         // How dates and times are shown to each person (Settings → Date and time): foundation LocalTime asks here first.
         \Iquesters\UserManagement\Support\TimePreferences::register();
 
