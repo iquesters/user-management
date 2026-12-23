@@ -856,13 +856,15 @@ class UserManagementSeeder extends BaseSeeder
                     'type' => 'email',
                     'required' => true,
                     'autocomplete' => 'username',
-                    'autofocus' => true,
+                    // From the link in the email: shown, not changed.
+                    'readonly' => true,
                 ],
                 [
                     'id' => 'password',
                     'label' => 'Password',
                     'type' => 'password',
                     'required' => true,
+                    'autofocus' => true,
                     'minLength' => 8,
                     'autocomplete' => 'new-password',
                     'confirmed' => true,
