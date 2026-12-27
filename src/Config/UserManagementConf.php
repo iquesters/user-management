@@ -79,6 +79,12 @@ class UserManagementConf extends BaseConf
 
     protected int $app_whatsapp_codes_hourly;
 
+    /**
+     * Sign-in calls (identify, ask for a code, enter it, Google) one address may make in a
+     * minute. A website that asks for all its visitors comes from one address.
+     */
+    protected int $sign_in_requests_per_minute;
+
         protected RecaptchaConf $recaptcha;
 
     protected SocialLoginConf $social_login;
@@ -115,6 +121,7 @@ class UserManagementConf extends BaseConf
         $default_values->codes_per_address_hourly = 5;
         $default_values->app_sign_in_per_ip_hourly = 60;
         $default_values->app_whatsapp_codes_hourly = 300;
+        $default_values->sign_in_requests_per_minute = 1000;
 
         $default_values->recaptcha = new RecaptchaConf;
         $default_values->recaptcha->prepareDefault($default_values->recaptcha);
@@ -150,6 +157,7 @@ class UserManagementConf extends BaseConf
             'codes_per_address_hourly' => 'integer|min:0|max:1000',
             'app_sign_in_per_ip_hourly' => 'integer|min:0|max:100000',
             'app_whatsapp_codes_hourly' => 'integer|min:0|max:1000000',
+            'sign_in_requests_per_minute' => 'integer|min:20|max:100000',
         ];
     }
 }

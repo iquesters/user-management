@@ -19,13 +19,13 @@ Route::prefix('auth')->name('auth.')->group(function () {
     // How one can sign in (Google on or off, its client ID): the sign-in screens ask first.
     Route::get('options', [AppAuthController::class, 'options'])->middleware('throttle:60,1,auth-options')->name('options');
 
-    // Signing in: a code (email or WhatsApp), or Google. Per IP, kept loose: people on a
-    // mobile network often share one IP. Codes have their own cooldown per address (OtpService).
+    // Signing in: a code (email or WhatsApp), or Google. Per IP (setting sign_in_requests_per_minute),
+    // kept loose: people on a mobile network often share one IP, and a website's visitors do. Codes have their own cooldown per address (OtpService).
     // EnsureFrontendRequestsAreStateful: a request from this website's own pages (its
     // domain, in Sanctum's stateful list: APP_URL's by default) gets a session and the CSRF
     // check, and signs in with a session; apps (no such origin) get a token.
     // Each limit is named, so it is counted on its own (a plain throttle:N,M shares one counter per IP).
-    Route::middleware(['throttle:20,1,auth-sign-in', EnsureFrontendRequestsAreStateful::class])->group(function () {
+    Route::middleware(['throttle:auth-sign-in', EnsureFrontendRequestsAreStateful::class])->group(function () {
         Route::post('identify', [AppAuthController::class, 'identify'])->name('identify');
         Route::post('code/request', [AppAuthController::class, 'requestCode'])->name('code.request');
         Route::post('code/verify', [AppAuthController::class, 'verifyCode'])->name('code.verify');

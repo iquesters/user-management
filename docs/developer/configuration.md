@@ -37,6 +37,7 @@ There is no `config/user-management.php` and no `.env` keys; the DB is the only 
 | `codes_per_address_hourly` | `CODES_PER_ADDRESS_HOURLY` | `5` | Sign-in codes one email or mobile is sent in an hour from one network; from anywhere, 3 times as many. Only codes really sent count (0: no limit) |
 | `app_sign_in_per_ip_hourly` | `APP_SIGN_IN_PER_IP_HOURLY` | `60` | Identify and code requests in an hour from one network, for requests reCAPTCHA didn't check: the apps, and the website's pages while reCAPTCHA is off (0: no limit). The older sign-in steps (`auth/identify`, `auth/otp/send`, `auth/otp/resend`) have the same number, counted on their own |
 | `app_whatsapp_codes_hourly` | `APP_WHATSAPP_CODES_HOURLY` | `300` | WhatsApp codes (paid per message) in an hour for all those requests together (0: no limit) |
+| `sign_in_requests_per_minute` | `SIGN_IN_REQUESTS_PER_MINUTE` | `1000` | Sign-in calls (identify, ask for a code, enter it, Google) one address may make in a minute; more get `429`. A website that asks for all its visitors comes from one address, so keep it well above the people signing in there in a busy minute |
 
 ## Auth form type
 
