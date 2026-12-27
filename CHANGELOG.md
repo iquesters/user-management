@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+### Changed (27 Dec): more people signing in at once
+- **One address may make 1000 sign-in calls a minute** (it was 20), a setting: `sign_in_requests_per_minute` in *Modules > Settings*. A website asks for all its visitors from one address, so with 20 only about ten people a minute could sign in there. The hourly limits, each address's cooldown and the tries per code stay as they were.
+
 ### Changed (23 Dec): forgot password
 - **After asking for the link, a *Check your email* page opens** (`/forgot-password/sent`), with *Back to sign in* and *Send it again*. An address without an account shows an error on the form, as before.
 - **On *Reset password*, the email can't be changed**: it comes from the link. Run the module's seeder after the update.

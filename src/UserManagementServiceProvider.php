@@ -2,6 +2,9 @@
 
 namespace Iquesters\UserManagement;
 
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\RateLimiter;
 use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\System\Providers\BaseServiceProvider;
@@ -45,6 +48,9 @@ class UserManagementServiceProvider extends BaseServiceProvider
 
         // Uids are UUIDv7 now (foundation Support\Uid): old links with their ULIDs still work.
         \Iquesters\Foundation\Support\Uid::acceptLegacyFor('Iquesters\\UserManagement\\Http\\Controllers', '2026_12_09_000002_users_uids_to_uuid7');
+
+        // How many sign-in calls one address may make in a minute: a setting.
+        RateLimiter::for('auth-sign-in', fn (Request $request) => Limit::perMinute((int) ConfProvider::from(Module::USER_MGMT)->sign_in_requests_per_minute)->by((string) $request->ip()));
 
         // The sign-in code email, as an editable app message when notifications is installed.
         \Iquesters\UserManagement\Support\SignInCodeEmail::register();

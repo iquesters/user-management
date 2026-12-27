@@ -183,6 +183,15 @@ class AppSignInApiTest extends TestCase
         }
     }
 
+    public function test_how_many_sign_in_calls_one_address_may_make_in_a_minute_is_a_setting(): void
+    {
+        $ask = fn () => $this->postJson(self::API.'/identify', ['identifier' => 'asha@example.test'])->assertOk();
+        $ask()->assertHeader('X-RateLimit-Limit', '1000');
+        ConfProvider::from(Module::USER_MGMT)->update(['sign_in_requests_per_minute' => 40]);
+        ConfProvider::forget();
+        $ask()->assertHeader('X-RateLimit-Limit', '40');
+    }
+
     public function test_a_mobile_typed_without_its_country_code_is_read_with_the_default_code(): void
     {
         UserModel::query()->create(['name' => 'Asha Rao', 'email' => 'asha@example.test', 'phone' => '+919800000001', 'password' => 'x', 'status' => 'active']);
