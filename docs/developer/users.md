@@ -39,6 +39,13 @@ Constraints:
 - **Saved in Settings**: marked as theirs from then on, even when it equals the guess.
 - Forms (event registration, membership, donate) prefill *Name* with foundation `PersonName::real($user)`: the name when it is marked as theirs; otherwise the name unless it is empty, contains `@`, is *New User* / *User 1234*, is only digits, equals the email, or equals the guess from the email or phone (then *Name* starts empty).
 
+#### An account someone else asks for
+A module names a person by email or mobile number (an organiser adds crew to an event) with foundation's `Accounts::invite($contact, $name)`; `InvitedAccounts` answers it here:
+
+- **An account with that address** is used as it is, with its own name. One that is switched off or waiting to be deleted is refused.
+- **None:** one is made with no password, **not verified** (`email_verified_at` / `phone_verified_at` empty) and no accepted Terms. The person's first sign-in with a code to that address, or with Google, verifies it and records the Terms. The name typed for them is not marked as their own.
+- Nobody is told here: the module sends its own message. In the activity log: *Made an account for someone they named* (`user-management.account_invited`), with who asked, without the address.
+
 #### The account's mobile, and when forms prefill it
 - Stored in `users.phone` as `+919800000001` (how a sign-in by code stores it), so it is also a sign-in identifier; one account per number.
 - **Verified** (`phone_verified_at`): set when they sign in with it by code.

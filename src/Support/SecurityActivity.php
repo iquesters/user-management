@@ -47,6 +47,7 @@ final class SecurityActivity
             'password_stopped' => 'Stopped the password set before the email was proved',
             'email_changed' => 'Changed the email of an account',
             'mobile_changed' => 'Changed the mobile of an account',
+            'account_invited' => 'Made an account for someone they named',
             'account_status_changed' => 'Changed the status of an account',
             'accounts_merged' => 'Merged two accounts',
             'data_downloaded' => 'Downloaded their data',

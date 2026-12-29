@@ -67,6 +67,8 @@ class UserManagementServiceProvider extends BaseServiceProvider
         \Iquesters\UserManagement\Support\PhoneConfirmation::register();
         // The gender they keep in their profile (foundation PersonGender asks here).
         \Iquesters\UserManagement\Support\SavedGender::register();
+        // The account of someone another person names, e.g. an event's crew (foundation Accounts asks here).
+        \Iquesters\UserManagement\Support\InvitedAccounts::register();
 
         // Passwords, roles, statuses, merged and deleted accounts in the activity log.
         \Iquesters\UserManagement\Support\SecurityActivity::register();

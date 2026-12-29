@@ -26,6 +26,7 @@ class RegistrationHelper extends BaseAuthHelper
      * @param  string  $email
      * @param  string  $password  (optional - for traditional registration)
      * @param  array  $meta  (optional - for OAuth data like google_id, avatar, etc)
+     * @param  bool  $invited  made for someone else (Support\InvitedAccounts): the name isn't confirmed by them, and the request's IP address and device aren't theirs
      * @return User
      */
     public static function register_user(
@@ -36,13 +37,14 @@ class RegistrationHelper extends BaseAuthHelper
         ?string $password = null,
         bool $email_verified = false,
         array $meta = [],
-        array $extraAttributes = []
+        array $extraAttributes = [],
+        bool $invited = false
     ): Model {
         $resolvedIdentifier = self::normalizeIdentifier($identifierType, $identifierValue);
         $resolvedName = trim((string) $name);
         // A name the person gave (typed, or from Google) is theirs; one guessed from the email or phone is not
         // (forms then leave "Name" for them to type: foundation PersonName).
-        if ($resolvedName !== '' && ! str_contains($resolvedName, '@')) {
+        if ($resolvedName !== '' && ! $invited && ! str_contains($resolvedName, '@')) {
             $meta[\Iquesters\UserManagement\Support\NameConfirmation::META] = '1';
         }
         $resolvedName = $resolvedName !== '' ? $resolvedName : self::default_name_for_identifier($resolvedIdentifier);
@@ -158,7 +160,7 @@ class RegistrationHelper extends BaseAuthHelper
         }
 
         // Save registration info and meta
-        self::save_registration_info($user->id);
+        self::save_registration_info($user->id, ! $invited);
 
         foreach ($meta as $key => $value) {
             UserMeta::create([
@@ -203,7 +205,7 @@ class RegistrationHelper extends BaseAuthHelper
     /**
      * Save registration device and browser information
      */
-    protected static function save_registration_info(int $userId): void
+    protected static function save_registration_info(int $userId, bool $ownRequest = true): void
     {
         // Save registration timestamp
         UserMeta::create([
@@ -212,6 +214,10 @@ class RegistrationHelper extends BaseAuthHelper
             'meta_value' => Carbon::now()->toDateTimeString(),
             'status' => 'active',
         ]);
+        // Made by someone else: the request below is theirs, not this person's.
+        if (! $ownRequest) {
+            return;
+        }
 
         // Save registration IP Address
         self::save_user_meta($userId, 'registration_ip_address', self::get_client_ip());
