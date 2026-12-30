@@ -38,7 +38,7 @@ final class InvitedAccounts
         // Read as on the sign-in page: a mobile without its country code gets the default one.
         $resolved = AccountMerge::resolve($identifier);
         if (! app(SignInService::class)->isValidIdentifier($resolved)) {
-            throw new \InvalidArgumentException('Please enter an email address or a mobile number.');
+            throw new \InvalidArgumentException('Please enter an email address, or a WhatsApp number with its country code.');
         }
         if ($resolved['user']) {
             if (AccountDeletion::isPending($resolved['user'])) {
