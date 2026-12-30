@@ -43,7 +43,9 @@ Constraints:
 A module names a person by email or mobile number (an organiser adds crew to an event) with foundation's `Accounts::invite($contact, $name)`; `InvitedAccounts` answers it here:
 
 - **An account with that address** is used as it is, with its own name. One that is switched off or waiting to be deleted is refused.
-- **None:** one is made with no password, **not verified** (`email_verified_at` / `phone_verified_at` empty) and no accepted Terms. The person's first sign-in with a code to that address, or with Google, verifies it and records the Terms. The name typed for them is not marked as their own.
+- **None:** one is made with no password, **not verified** (`email_verified_at` / `phone_verified_at` empty) and no accepted Terms. The person's first sign-in with a code to that address, or with Google, verifies it. Until then the sign-in API answers `terms_required: true` for the account, as for someone new, and refuses to sign them in without `accept_terms`. The sign-up fields aren't asked of them, as of anyone who has an account. The name typed for them is not marked as their own.
+- **A mobile number without an account, while WhatsApp sign-in is off,** is refused: no code could reach it, so nobody could ever sign in to the account.
+- **In a list,** `Accounts::maskedAddress($user)` shows the email first. For someone named by their mobile, give it only the mobile, `(object) ['phone' => $user->phone]`, so that their email isn't shown to whoever typed the number.
 - Nobody is told here: the module sends its own message. In the activity log: *Made an account for someone they named* (`user-management.account_invited`), with who asked, without the address.
 
 #### The account's mobile, and when forms prefill it

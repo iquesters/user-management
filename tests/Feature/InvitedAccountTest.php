@@ -4,12 +4,15 @@ namespace Iquesters\UserManagement\Tests\Feature;
 
 use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Support\Facades\Hash;
+use Iquesters\Foundation\Enums\Module;
 use Iquesters\Foundation\Support\Accounts;
+use Iquesters\Foundation\Support\ConfProvider;
 use Iquesters\Foundation\Support\PersonName;
 use Iquesters\Foundation\Support\Uid;
 use Iquesters\Foundation\Support\UserModel;
 use Iquesters\UserManagement\Models\OtpAttempt;
 use Iquesters\UserManagement\Models\UserMeta;
+use Iquesters\UserManagement\Services\GoogleIdTokenVerifier;
 use Iquesters\UserManagement\Support\NameConfirmation;
 use Iquesters\UserManagement\Support\Terms;
 use Iquesters\UserManagement\Tests\TestCase;
@@ -51,8 +54,31 @@ class InvitedAccountTest extends TestCase
         $this->assertSame([], array_values(array_filter($metas, fn (string $key) => str_starts_with($key, 'registration_'))));
     }
 
+    /** Codes by WhatsApp: off unless a super admin switches them on. */
+    private function codesByWhatsapp(): void
+    {
+        ConfProvider::from(Module::USER_MGMT)->update(['whatsapp_login' => ['enabled' => true]]);
+        ConfProvider::forget();
+    }
+
+    public function test_a_new_mobile_number_is_refused_where_no_code_can_reach_it(): void
+    {
+        try {
+            Accounts::invite('98000 00001', 'Ravi');
+            $this->fail('An account nobody can sign in to was made');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString('email address', $e->getMessage());
+        }
+        $this->assertSame(1, UserModel::query()->count());
+
+        // Someone who has an account is found by their mobile all the same.
+        $asha = $this->person('asha@example.test', ['phone' => '+919800000001']);
+        $this->assertTrue($asha->is(Accounts::invite('98000 00001', 'Asha')));
+    }
+
     public function test_a_mobile_number_works_too_and_is_read_as_on_the_sign_in_page(): void
     {
+        $this->codesByWhatsapp();
         $user = Accounts::invite('98000 00001', 'Ravi')->fresh();
 
         $this->assertSame('+919800000001', $user->phone);
@@ -92,8 +118,16 @@ class InvitedAccountTest extends TestCase
         $ravi = Accounts::invite('ravi@example.test', 'Ravi Kumar');
         $api = '/api/user-management/v1/auth';
 
-        $this->postJson("{$api}/code/request", ['identifier' => 'ravi@example.test'])->assertOk();
+        // An app shows what this says: the Terms, as for someone new.
+        $this->postJson("{$api}/code/request", ['identifier' => 'ravi@example.test'])->assertOk()
+            ->assertJsonPath('response_schema.data.status', 'existing')
+            ->assertJsonPath('response_schema.data.terms_required', true)
+            ->assertJsonPath('response_schema.data.terms_links', Terms::links());
         OtpAttempt::query()->where('identifier_value', 'ravi@example.test')->where('status', 'active')->update(['code_hash' => Hash::make('482913')]);
+        // Without the agreement they don't get in, and the code still works afterwards.
+        $this->postJson("{$api}/code/verify", ['identifier' => 'ravi@example.test', 'code' => '482913', 'device_name' => 'Phone'])
+            ->assertStatus(422)->assertJsonValidationErrors('accept_terms', 'response_schema.errors');
+        $this->assertFalse(Accounts::isVerified($ravi->fresh()));
         $this->postJson("{$api}/code/verify", ['identifier' => 'ravi@example.test', 'code' => '482913', 'device_name' => 'Phone', 'accept_terms' => true])
             ->assertOk()
             ->assertJsonPath('response_schema.data.user.email', 'ravi@example.test');
@@ -103,11 +137,34 @@ class InvitedAccountTest extends TestCase
         $this->assertTrue(Terms::hasAccepted($ravi));
         $this->assertFalse(NameConfirmation::isConfirmed($ravi));
         $this->assertSame(2, UserModel::query()->count());
+
+        // From then on it is an account like any other: not asked again.
+        $this->postJson("{$api}/code/request", ['identifier' => 'ravi@example.test'])->assertOk()->assertJsonPath('response_schema.data.terms_required', false);
+    }
+
+    public function test_the_first_google_sign_in_asks_for_the_terms_too(): void
+    {
+        ConfProvider::from(Module::USER_MGMT)->update(['social_login' => ['enabled' => true, 'o_auth_providers' => ['google' => ['enabled' => true, 'client_id' => 'shoz']]]]);
+        ConfProvider::forget();
+        $this->mock(GoogleIdTokenVerifier::class)->shouldReceive('verify')->andReturn(['email' => 'ravi@example.test', 'name' => 'Ravi K', 'sub' => 'g-1']);
+        $ravi = Accounts::invite('ravi@example.test', 'Ravi Kumar');
+        $google = fn (array $more = []) => $this->postJson('/api/user-management/v1/auth/google', $more + ['id_token' => 'x', 'device_name' => 'Phone']);
+
+        $google()->assertStatus(422)->assertJsonValidationErrors('accept_terms', 'response_schema.errors');
+        $this->assertFalse(Accounts::isVerified($ravi->fresh()));
+        $google(['accept_terms' => true])->assertOk()->assertJsonPath('response_schema.data.created', false);
+        $this->assertTrue(Accounts::isVerified($ravi->fresh()));
+        $this->assertTrue(Terms::hasAccepted($ravi));
+        $google()->assertOk();
     }
 
     public function test_an_address_is_shown_partly_hidden(): void
     {
+        $this->codesByWhatsapp();
         $this->assertSame('ra**@example.test', Accounts::maskedAddress(Accounts::invite('ravi@example.test', 'Ravi')));
         $this->assertSame('+********0001', Accounts::maskedAddress(Accounts::invite('9800000001', 'Ravi')));
+        // Named by their mobile: the module gives only that, so their email isn't shown.
+        $asha = $this->person('asha@example.test', ['phone' => '+919800000002']);
+        $this->assertSame('+********0002', Accounts::maskedAddress((object) ['phone' => $asha->phone]));
     }
 }

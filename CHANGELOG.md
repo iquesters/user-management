@@ -9,7 +9,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 - **A list that loads its people with their `metas` reads their pictures without a query for each one** (`profilePictureFile()`).
 
 ### Added (29 Dec): an account for someone another person names
-- **`Support\InvitedAccounts`** (foundation `Accounts`): a module names someone by email or mobile, e.g. an event's crew. An account that is there is used as it is. Otherwise one is made, **not verified**: the person's first sign-in verifies it and records the Terms. The name typed isn't taken as confirmed by them, and the IP address and device of whoever added them aren't saved with it.
+- **`Support\InvitedAccounts`** (foundation `Accounts`): a module names someone by email or mobile, e.g. an event's crew. An account that is there is used as it is. Otherwise one is made, **not verified**: the person's first sign-in verifies it, and asks for the Terms as of someone new (`terms_required` in the sign-in API, with a code and with Google). A mobile number without an account is refused while WhatsApp sign-in is off: nobody could sign in to it. The name typed isn't taken as confirmed by them, and the IP address and device of whoever added them aren't saved with it.
 
 ### Changed (27 Dec): more people signing in at once
 - **One address may make 1000 sign-in calls a minute** (it was 20), a setting: `sign_in_requests_per_minute` in *Modules > Settings*. A website asks for all its visitors from one address, so with 20 only about ten people a minute could sign in there. The hourly limits, each address's cooldown and the tries per code stay as they were.

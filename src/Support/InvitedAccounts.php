@@ -9,6 +9,7 @@ use Iquesters\Foundation\Support\UserModel;
 use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Helpers\RegistrationHelper;
 use Iquesters\UserManagement\Services\IdentifierResolverService;
+use Iquesters\UserManagement\Services\OtpService;
 use Iquesters\UserManagement\Services\PhoneNumberService;
 use Iquesters\UserManagement\Services\SignIn\SignInService;
 
@@ -16,7 +17,7 @@ use Iquesters\UserManagement\Services\SignIn\SignInService;
  * The account of someone another person names by email or mobile number, for modules (foundation
  * Accounts), e.g. an organiser adding crew to an event. One that is there is used as it is.
  * Otherwise a new one is made, not verified: nobody can sign in to it but the person, with a code
- * to that address (or Google), and that first sign-in verifies it and records the Terms.
+ * to that address (or Google), and that first sign-in verifies it and asks for the Terms.
  */
 final class InvitedAccounts
 {
@@ -54,6 +55,10 @@ final class InvitedAccounts
         if ($taken->exists()) {
             throw new \InvalidArgumentException('This account is not active, so it can\'t be added.');
         }
+        // No codes to mobiles here: they could never sign in, and the number would be taken.
+        if ($resolved['identifier_type'] === 'phone' && ! app(OtpService::class)->canSendBy('whatsapp')) {
+            throw new \InvalidArgumentException('Nobody has an account with this number yet. Please enter an email address instead.');
+        }
 
         $user = RegistrationHelper::register_user(
             name: trim($name) !== '' ? trim($name) : null,
@@ -67,7 +72,11 @@ final class InvitedAccounts
         return $user;
     }
 
-    /** The address they sign in with, partly hidden, as the sign-in page shows it: their email, else their mobile. */
+    /**
+     * The address they sign in with, partly hidden, as the sign-in page shows it: their email, else
+     * their mobile. For someone named by their mobile the module gives only that, (object) ['phone' => …]:
+     * their email isn't for whoever typed the mobile.
+     */
     public static function masked(object $user): string
     {
         $email = trim((string) ($user->email ?? ''));

@@ -647,14 +647,15 @@ class AppAuthController extends Controller
     private function describe(array $resolved): array
     {
         $new = ! $resolved['user'];
+        $terms = $this->signIn->asksTerms($resolved['user']);
 
         return [
             'status' => $new ? 'new' : 'existing',
             'identifier_type' => $resolved['identifier_type'],
             'delivery_channel' => $resolved['delivery_channel'],
             'masked_identifier' => $resolved['masked_identifier'],
-            'terms_required' => $new && Terms::required(),
-            'terms_links' => $new && Terms::required() ? Terms::links() : [],
+            'terms_required' => $terms,
+            'terms_links' => $terms ? Terms::links() : [],
             'registration_fields' => $new ? $this->signIn->signUpFields() : [],
         ];
     }
