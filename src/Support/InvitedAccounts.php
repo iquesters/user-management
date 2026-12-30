@@ -104,12 +104,13 @@ final class InvitedAccounts
         if ($type === 'email' && ! empty($user->phone_verified_at)) {
             throw new \InvalidArgumentException('Nobody has confirmed this email address yet. Please enter their WhatsApp number instead.');
         }
-        // Nobody proved anything here: from now on only a code to this address gets in.
-        if (! EmailProof::onlyByCode($user)) {
-            EmailProof::stopOthers($user, $type);
+        // Made for an earlier invitation, and nobody has been in: only a code to this address gets in.
+        if ($user->getMeta('password_generated') === '1' && ! $user->getMeta('last_login_at')) {
+            return $user;
         }
 
-        return $user;
+        // Whoever uses it may be its owner or not: nothing of theirs is changed, a code will tell.
+        throw new \InvalidArgumentException($type === 'phone' ? self::NUMBER_NOT_PROVED : 'Nobody has confirmed this email address yet. Ask them to sign in once with a code sent to it, then add them again.');
     }
 
     /**

@@ -14,7 +14,6 @@ use Iquesters\UserManagement\Models\OtpAttempt;
 use Iquesters\UserManagement\Models\UserMeta;
 use Iquesters\UserManagement\Services\GoogleIdTokenVerifier;
 use Iquesters\UserManagement\Support\NameConfirmation;
-use Iquesters\UserManagement\Support\PhoneConfirmation;
 use Iquesters\UserManagement\Support\Terms;
 use Iquesters\UserManagement\Tests\TestCase;
 use Spatie\Permission\Models\Role;
@@ -89,29 +88,32 @@ class InvitedAccountTest extends TestCase
         $this->assertSame($people, UserModel::query()->count());
     }
 
-    /** Whoever registered with someone else's email must not get what the module gives this person. */
-    public function test_an_email_nobody_proved_keeps_its_account_but_whoever_made_it_is_out(): void
+    /** It may be someone else's: refused, and whoever uses the account keeps everything. */
+    public function test_an_email_nobody_proved_is_refused_and_its_account_stays_as_it_is(): void
     {
         $ravi = $this->person('ravi@example.test', ['email_verified_at' => null, 'phone' => '+919800000009']);
-        PhoneConfirmation::confirm($ravi); // saved by them, without a code: it would sign in
         $ravi->createToken('Their phone');
-        $this->assertTrue(Hash::check('secret', $ravi->fresh()->password));
-
-        $this->assertTrue($ravi->is(Accounts::invite('ravi@example.test', 'Ravi')));
+        $this->refused('ravi@example.test', 'sign in once with a code');
+        // Also by themselves.
+        $this->actingAs($ravi);
+        $this->refused('ravi@example.test', 'sign in once with a code');
         $ravi = $ravi->fresh();
-        $this->assertFalse(Hash::check('secret', $ravi->password));
-        $this->assertNull($ravi->phone);
-        $this->assertSame(0, $ravi->tokens()->count());
-        $this->assertFalse(Accounts::isVerified($ravi));
+        $this->assertTrue(Hash::check('secret', $ravi->password));
+        $this->assertSame(['+919800000009', 1], [$ravi->phone, $ravi->tokens()->count()]);
 
-        // Named again, for another event: nothing left to stop.
-        $password = $ravi->password;
-        Accounts::invite('ravi@example.test', 'Ravi');
-        $this->assertSame($password, $ravi->fresh()->password);
+        // After a code to it they are found.
+        $ravi->markEmailAsVerified();
+        $this->assertTrue($ravi->is(Accounts::invite('ravi@example.test', 'Ravi')));
 
         // Signed in to with a verified mobile: the email may be someone else's.
         $this->person('mina@example.test', ['email_verified_at' => null, 'phone' => '+919800000008', 'phone_verified_at' => now()]);
         $this->refused('mina@example.test', 'WhatsApp number instead');
+
+        // Made for an invitation: used again for the next one, until someone has been in without proving it.
+        $tom = Accounts::invite('tom@example.test', 'Tom');
+        $this->assertTrue($tom->is(Accounts::invite('tom@example.test', 'Tom')));
+        UserMeta::query()->create(['ref_parent' => $tom->getKey(), 'meta_key' => 'last_login_at', 'meta_value' => now()->toDateTimeString(), 'status' => 'active']);
+        $this->refused('tom@example.test', 'sign in once with a code');
     }
 
     public function test_a_mobile_nobody_proved_is_no_way_to_someone(): void
@@ -123,12 +125,13 @@ class InvitedAccountTest extends TestCase
         $this->refused('98000 00001', 'email address instead');
         $this->assertSame('+919800000001', $asha->fresh()->phone);
 
-        // An account with only that mobile: a code to it gets in, no password.
-        $ravi = $this->person('ravi@example.test', ['email_verified_at' => null, 'phone' => '+919800000002']);
-        $ravi->forceFill(['email' => null])->save();
-        $this->assertTrue($ravi->is(Accounts::invite('98000 00002', 'Ravi')));
-        $this->assertFalse(Hash::check('secret', $ravi->fresh()->password));
-        $this->assertSame('+919800000002', $ravi->fresh()->phone);
+        // Made for an invitation by that mobile: used again for the next one.
+        $ravi = Accounts::invite('98000 00002', 'Ravi');
+        $this->assertTrue($ravi->is(Accounts::invite('+91 98000 00002', 'Ravi')));
+
+        // An account with only a mobile and a password: whose it is, nobody knows.
+        $this->person('x@example.test', ['email' => null, 'email_verified_at' => null, 'phone' => '+919800000003']);
+        $this->refused('98000 00003', 'Nobody has confirmed this number');
     }
 
     public function test_a_mobile_number_works_too_and_is_read_as_on_the_sign_in_page(): void
