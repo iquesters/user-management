@@ -5,6 +5,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follo
 
 ## [Unreleased]
 
+### Changed (30 Dec): pictures in a list
+- **A list that loads its people with their `metas` reads their pictures without a query for each one** (`profilePictureFile()`).
+
 ### Added (29 Dec): an account for someone another person names
 - **`Support\InvitedAccounts`** (foundation `Accounts`): a module names someone by email or mobile, e.g. an event's crew. An account that is there is used as it is. Otherwise one is made, **not verified**: the person's first sign-in verifies it and records the Terms. The name typed isn't taken as confirmed by them, and the IP address and device of whoever added them aren't saved with it.
 
