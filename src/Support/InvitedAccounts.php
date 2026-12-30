@@ -5,6 +5,7 @@ namespace Iquesters\UserManagement\Support;
 use Illuminate\Database\Eloquent\Model;
 use Iquesters\Foundation\Activity\ActivityLog;
 use Iquesters\Foundation\Support\Accounts;
+use Iquesters\Foundation\Support\Phone;
 use Iquesters\Foundation\Support\UserModel;
 use Iquesters\Foundation\System\Traits\Loggable;
 use Iquesters\UserManagement\Helpers\RegistrationHelper;
@@ -15,13 +16,16 @@ use Iquesters\UserManagement\Services\SignIn\SignInService;
 
 /**
  * The account of someone another person names by email or mobile number, for modules (foundation
- * Accounts), e.g. an organiser adding crew to an event. One that is there is used as it is.
+ * Accounts), e.g. an organiser adding crew to an event. One that is there is used, if the address
+ * is proved to be its owner's (theirs()).
  * Otherwise a new one is made, not verified: nobody can sign in to it but the person, with a code
  * to that address (or Google), and that first sign-in verifies it and asks for the Terms.
  */
 final class InvitedAccounts
 {
     use Loggable;
+
+    private const NUMBER_NOT_PROVED = 'Nobody has confirmed this number yet. Please enter their email address instead.';
 
     public static function register(): void
     {
@@ -36,9 +40,9 @@ final class InvitedAccounts
     /** @throws \InvalidArgumentException in words for the person who typed the address */
     public static function findOrCreate(string $identifier, string $name): Model
     {
-        // Read as on the sign-in page: a mobile without its country code gets the default one.
-        $resolved = AccountMerge::resolve($identifier);
-        if (! app(SignInService::class)->isValidIdentifier($resolved)) {
+        $address = str_contains($identifier, '@') ? $identifier : self::mobile($identifier);
+        $resolved = $address !== null ? AccountMerge::resolve($address) : null;
+        if (! $resolved || ! app(SignInService::class)->isValidIdentifier($resolved)) {
             throw new \InvalidArgumentException('Please enter an email address, or a WhatsApp number with its country code.');
         }
         if ($resolved['user']) {
@@ -46,7 +50,7 @@ final class InvitedAccounts
                 throw new \InvalidArgumentException('This account is waiting to be deleted, so it can\'t be added.');
             }
 
-            return $resolved['user'];
+            return self::theirs($resolved['user'], $resolved['identifier_type']);
         }
         // One that may not sign in (switched off by an admin) still has the address.
         $taken = $resolved['identifier_type'] === 'email'
@@ -57,7 +61,7 @@ final class InvitedAccounts
         }
         // No codes to mobiles here: they could never sign in, and the number would be taken.
         if ($resolved['identifier_type'] === 'phone' && ! app(OtpService::class)->canSendBy('whatsapp')) {
-            throw new \InvalidArgumentException('Nobody has an account with this number yet. Please enter an email address instead.');
+            throw new \InvalidArgumentException(self::NUMBER_NOT_PROVED);
         }
 
         $user = RegistrationHelper::register_user(
@@ -68,6 +72,42 @@ final class InvitedAccounts
         );
         ActivityLog::record('user-management.account_invited', $user, ['by' => $resolved['identifier_type']]);
         self::logInfo('Account made for someone another person named; not verified', ['user_id' => $user->getKey(), 'by' => auth()->id()]);
+
+        return $user;
+    }
+
+    /**
+     * A mobile as people type it ("98000 00001", "098000 00001", "91 98000 00001" or with "+"), with
+     * its country code; null: not a mobile number. Checked fully: the account is made at once, not
+     * after a code has arrived there.
+     */
+    private static function mobile(string $typed): ?string
+    {
+        $typed = trim($typed);
+
+        return Phone::format(str_starts_with($typed, '+') ? Phone::split($typed)[0] : (SignInService::defaultDialCode() ?: AccountMerge::DEFAULT_DIAL_CODE), $typed);
+    }
+
+    /**
+     * The account, for whoever can prove the address typed. Anyone can register with someone else's
+     * email, or save someone else's number, and would get what the module gives this person.
+     */
+    private static function theirs(Model $user, string $type): Model
+    {
+        if (! empty($user->{$type.'_verified_at'})) {
+            return $user;
+        }
+        // Whoever uses the account signs in with its other address: it may be theirs, not this person's.
+        if ($type === 'phone' && (trim((string) $user->email) !== '' || ! app(OtpService::class)->canSendBy('whatsapp'))) {
+            throw new \InvalidArgumentException(self::NUMBER_NOT_PROVED);
+        }
+        if ($type === 'email' && ! empty($user->phone_verified_at)) {
+            throw new \InvalidArgumentException('Nobody has confirmed this email address yet. Please enter their WhatsApp number instead.');
+        }
+        // Nobody proved anything here: from now on only a code to this address gets in.
+        if (! EmailProof::onlyByCode($user)) {
+            EmailProof::stopOthers($user, $type);
+        }
 
         return $user;
     }

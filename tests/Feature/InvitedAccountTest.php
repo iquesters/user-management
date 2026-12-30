@@ -14,6 +14,7 @@ use Iquesters\UserManagement\Models\OtpAttempt;
 use Iquesters\UserManagement\Models\UserMeta;
 use Iquesters\UserManagement\Services\GoogleIdTokenVerifier;
 use Iquesters\UserManagement\Support\NameConfirmation;
+use Iquesters\UserManagement\Support\PhoneConfirmation;
 use Iquesters\UserManagement\Support\Terms;
 use Iquesters\UserManagement\Tests\TestCase;
 use Spatie\Permission\Models\Role;
@@ -71,9 +72,63 @@ class InvitedAccountTest extends TestCase
         }
         $this->assertSame(1, UserModel::query()->count());
 
-        // Someone who has an account is found by their mobile all the same.
-        $asha = $this->person('asha@example.test', ['phone' => '+919800000001']);
+        // Someone whose account has the number, verified, is found by it all the same.
+        $asha = $this->person('asha@example.test', ['phone' => '+919800000001', 'phone_verified_at' => now()]);
         $this->assertTrue($asha->is(Accounts::invite('98000 00001', 'Asha')));
+    }
+
+    private function refused(string $address, string $says): void
+    {
+        $people = UserModel::query()->count();
+        try {
+            Accounts::invite($address, 'Ravi');
+            $this->fail("{$address} was accepted");
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString($says, $e->getMessage());
+        }
+        $this->assertSame($people, UserModel::query()->count());
+    }
+
+    /** Whoever registered with someone else's email must not get what the module gives this person. */
+    public function test_an_email_nobody_proved_keeps_its_account_but_whoever_made_it_is_out(): void
+    {
+        $ravi = $this->person('ravi@example.test', ['email_verified_at' => null, 'phone' => '+919800000009']);
+        PhoneConfirmation::confirm($ravi); // saved by them, without a code: it would sign in
+        $ravi->createToken('Their phone');
+        $this->assertTrue(Hash::check('secret', $ravi->fresh()->password));
+
+        $this->assertTrue($ravi->is(Accounts::invite('ravi@example.test', 'Ravi')));
+        $ravi = $ravi->fresh();
+        $this->assertFalse(Hash::check('secret', $ravi->password));
+        $this->assertNull($ravi->phone);
+        $this->assertSame(0, $ravi->tokens()->count());
+        $this->assertFalse(Accounts::isVerified($ravi));
+
+        // Named again, for another event: nothing left to stop.
+        $password = $ravi->password;
+        Accounts::invite('ravi@example.test', 'Ravi');
+        $this->assertSame($password, $ravi->fresh()->password);
+
+        // Signed in to with a verified mobile: the email may be someone else's.
+        $this->person('mina@example.test', ['email_verified_at' => null, 'phone' => '+919800000008', 'phone_verified_at' => now()]);
+        $this->refused('mina@example.test', 'WhatsApp number instead');
+    }
+
+    public function test_a_mobile_nobody_proved_is_no_way_to_someone(): void
+    {
+        // Saved in Settings without a code: it may be anyone's.
+        $asha = $this->person('asha@example.test', ['phone' => '+919800000001']);
+        $this->refused('98000 00001', 'email address instead');
+        $this->codesByWhatsapp();
+        $this->refused('98000 00001', 'email address instead');
+        $this->assertSame('+919800000001', $asha->fresh()->phone);
+
+        // An account with only that mobile: a code to it gets in, no password.
+        $ravi = $this->person('ravi@example.test', ['email_verified_at' => null, 'phone' => '+919800000002']);
+        $ravi->forceFill(['email' => null])->save();
+        $this->assertTrue($ravi->is(Accounts::invite('98000 00002', 'Ravi')));
+        $this->assertFalse(Hash::check('secret', $ravi->fresh()->password));
+        $this->assertSame('+919800000002', $ravi->fresh()->phone);
     }
 
     public function test_a_mobile_number_works_too_and_is_read_as_on_the_sign_in_page(): void
@@ -84,7 +139,15 @@ class InvitedAccountTest extends TestCase
         $this->assertSame('+919800000001', $user->phone);
         $this->assertNull($user->phone_verified_at);
         $this->assertNull($user->email);
-        $this->assertTrue($user->is(Accounts::invite('+91 98000 00001', 'Someone')));
+        // Every way to type it is that one person.
+        foreach (['+91 98000 00001', '098000 00001', '91 98000 00001', '98000-00001'] as $typed) {
+            $this->assertTrue($user->is(Accounts::invite($typed, 'Someone')), $typed);
+        }
+        // Another country's, with its code; and what is no mobile number.
+        $this->assertSame('+447400123456', Accounts::invite('+44 7400 123456', 'Tom')->phone);
+        foreach (['123456', '0109800000001', '+91 12345 67890', '+999 98000 00001'] as $typed) {
+            $this->refused($typed, 'WhatsApp number with its country code');
+        }
     }
 
     public function test_an_account_that_is_there_is_used_as_it_is(): void

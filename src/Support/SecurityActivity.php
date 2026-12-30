@@ -44,7 +44,7 @@ final class SecurityActivity
             'password_set' => 'Set a first password',
             'password_changed' => 'Changed a password',
             'password_reset' => 'Reset a forgotten password',
-            'password_stopped' => 'Stopped the password set before the email was proved',
+            'password_stopped' => 'Stopped the password set before the email or mobile was proved',
             'email_changed' => 'Changed the email of an account',
             'mobile_changed' => 'Changed the mobile of an account',
             'account_invited' => 'Made an account for someone they named',
