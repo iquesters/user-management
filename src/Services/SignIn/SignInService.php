@@ -99,9 +99,24 @@ class SignInService
         return $this->otp->sendRegistrationOtp($type, $identifier, $channel, $ip, $userAgent);
     }
 
+    /**
+     * Whether the Terms are asked before this person gets in: someone new, and someone with an
+     * account another person asked for (Support\InvitedAccounts) who never signed in to it.
+     */
+    public function asksTerms(?Model $user): bool
+    {
+        return Terms::required()
+            && (! $user || (empty($user->email_verified_at) && empty($user->phone_verified_at) && ! Terms::hasAccepted($user)));
+    }
+
     /** An account's sign-in code. Records the Terms agreement given on the first step. */
     public function signInWithCode(string $type, string $identifier, string $channel, string $code, ?string $ip, bool $acceptedTerms): SignInOutcome
     {
+        // Before the code, so that a used one isn't wasted.
+        $user = $this->identifiers->findUserByIdentifier($type, $identifier);
+        if ($user && ! $acceptedTerms && $this->asksTerms($user)) {
+            return self::termsRefusal();
+        }
         $checked = $this->otp->verifyLoginOtp($type, $identifier, $channel, $code, $ip);
         if (! $checked['success'] || empty($checked['user'])) {
             return SignInOutcome::refused($checked['message'] ?? 'That code is not right.', 'code');
@@ -151,7 +166,7 @@ class SignInService
     public function checkSignUpDetails(array $input, bool $acceptedTerms): ?SignInOutcome
     {
         if (Terms::required() && ! $acceptedTerms) {
-            return SignInOutcome::refused('Please agree to the Terms and conditions and the Privacy policy.', 'accept_terms');
+            return self::termsRefusal();
         }
         $validator = Validator::make($input, $this->registrationFields->validationRules());
         if ($validator->fails()) {
@@ -208,9 +223,10 @@ class SignInService
             return SignInOutcome::refused('Google sign-in could not be checked. Please try again.', 'id_token');
         }
 
-        $isNew = ! UserModel::query()->where('email', $googleUser->email)->exists();
-        if ($isNew && Terms::required() && ! $acceptedTerms) {
-            return SignInOutcome::refused('Please agree to the Terms and conditions and the Privacy policy.', 'accept_terms');
+        $existing = UserModel::query()->where('email', $googleUser->email)->first();
+        $isNew = ! $existing;
+        if (! $acceptedTerms && $this->asksTerms($existing)) {
+            return self::termsRefusal();
         }
         $user = GoogleAccounts::sync($googleUser);
         $this->recordTermsIfAgreed($user, $acceptedTerms);
@@ -274,6 +290,11 @@ class SignInService
         if ($acceptedTerms && Terms::required() && ! Terms::hasAccepted($user)) {
             Terms::record($user);
         }
+    }
+
+    private static function termsRefusal(): SignInOutcome
+    {
+        return SignInOutcome::refused('Please agree to the Terms and conditions and the Privacy policy.', 'accept_terms');
     }
 
     private function alreadyTaken(string $type, string $identifier): ?SignInOutcome

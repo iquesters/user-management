@@ -42,7 +42,7 @@ The same accounts, codes and rules as the website's sign-in, without a browser s
    ```
    - `device_id`: the same id signing in again replaces this device's old token (one token per device).
    - `deletion_gate`: send `true` when the app shows the "Keep my account" screen (see [Deleting the account](#deleting-the-account)). Without it, signing in to an account waiting to be deleted stops the deletion.
-   - New account: `accept_terms` is needed when Terms are required; `name` is optional. Without it the name is guessed from the email or phone and **not** treated as the person's own (forms leave *Name* empty).
+   - `accept_terms` is needed whenever `terms_required` was `true` in step 1: for a new account, and at the first sign-in to one another person asked for (`status` is `existing` then). New account: `name` is optional. Without it the name is guessed from the email or phone and **not** treated as the person's own (forms leave *Name* empty).
 
    `response_schema.data`:
 
@@ -63,7 +63,7 @@ The same accounts, codes and rules as the website's sign-in, without a browser s
 {"id_token": "eyJ…", "device_name": "Pixel 7", "device_id": "…", "accept_terms": true}
 ```
 
-The account with that Google email, made on first sign-in (`accept_terms` needed then). `404` when Google sign-in is switched off; `422` when the token can't be checked.
+The account with that Google email, made on first sign-in (`accept_terms` needed then, and at the first sign-in to an account another person asked for). `404` when Google sign-in is switched off; `422` when the token can't be checked.
 
 `GET options` (no token) says how one can sign in here: `{google: {enabled, client_id}, phone_codes}`. `phone_codes` is whether a code can go to a mobile (WhatsApp sign-in on); the apps hide *Verify* on a form's mobile while it is `false`.
 

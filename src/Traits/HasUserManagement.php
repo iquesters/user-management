@@ -103,10 +103,8 @@ trait HasUserManagement
     /** File name of the uploaded profile picture, or null (none, or removed). */
     public function profilePictureFile(): ?string
     {
-        $file = $this->meta()
-            ->where('meta_key', 'profile_picture')
-            ->where('status', 'active')
-            ->value('meta_value');
+        // From the metas a list loaded with its people, else one query.
+        $file = $this->getMeta('profile_picture');
 
         return $file ? basename($file) : null;
     }

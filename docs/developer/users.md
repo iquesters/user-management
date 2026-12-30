@@ -39,6 +39,17 @@ Constraints:
 - **Saved in Settings**: marked as theirs from then on, even when it equals the guess.
 - Forms (event registration, membership, donate) prefill *Name* with foundation `PersonName::real($user)`: the name when it is marked as theirs; otherwise the name unless it is empty, contains `@`, is *New User* / *User 1234*, is only digits, equals the email, or equals the guess from the email or phone (then *Name* starts empty).
 
+#### An account someone else asks for
+A module names a person by email or mobile number (an organiser adds crew to an event) with foundation's `Accounts::invite($contact, $name)`; `InvitedAccounts` answers it here:
+
+- **An account with that address, verified** (`email_verified_at` for an email, `phone_verified_at` for a mobile), is used as it is, with its own name. One that is switched off or waiting to be deleted is refused.
+- **An account whose address was never verified** may be someone else's: `/register` takes any email with a password, and Settings saves any mobile. When the account can be signed in to with another address (a verified mobile, or for a mobile any email), it is refused, and the message asks for that other address. Else it is used only when it was made for an earlier invitation and nobody has signed in to it. Any other is refused, and the message asks that the person signs in once with a code, which verifies the address. Nothing of the account is changed.
+- **A mobile** is read with foundation's `Phone`: `98000 00001`, `098000 00001` and `91 98000 00001` are one number, of the setting `default_dial_code` (else +91). What is no mobile number is refused.
+- **None:** one is made with no password, **not verified** (`email_verified_at` / `phone_verified_at` empty) and no accepted Terms. The person's first sign-in with a code to that address, or with Google, verifies it. Until then the sign-in API answers `terms_required: true` for the account, as for someone new, and refuses to sign them in without `accept_terms`. The sign-up fields aren't asked of them, as of anyone who has an account. The name typed for them is not marked as their own.
+- **A mobile number without an account, while WhatsApp sign-in is off,** is refused: no code could reach it, so nobody could ever sign in to the account.
+- **In a list,** `Accounts::maskedAddress($user)` shows the email first. For someone named by their mobile, give it only the mobile, `(object) ['phone' => $user->phone]`, so that their email isn't shown to whoever typed the number.
+- Nobody is told here: the module sends its own message. In the activity log: *Made an account for someone they named* (`user-management.account_invited`), with who asked, without the address.
+
 #### The account's mobile, and when forms prefill it
 - Stored in `users.phone` as `+919800000001` (how a sign-in by code stores it), so it is also a sign-in identifier; one account per number.
 - **Verified** (`phone_verified_at`): set when they sign in with it by code.
